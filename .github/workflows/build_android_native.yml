@@ -10,12 +10,12 @@ jobs:
   build-arm64:
     runs-on: ubuntu-latest
     env:
-      NDK_VERSION: "27.2.12479018"
       ANDROID_API: "26"
       SDL2_VER: "2.30.10"
       SDL2_IMAGE_VER: "2.8.4"
       SDL2_TTF_VER: "2.24.0"
       SDL2_MIXER_VER: "2.8.0"
+      PY_VER: "3.14.0"
     steps:
       - uses: actions/checkout@v4
 
@@ -25,7 +25,7 @@ jobs:
         with:
           ndk-version: r27c
 
-      - name: Build SDL2 + extensions + libpycompose_native.so (16KB page aligned)
+      - name: Build SDL2 + extensions + libpycompose_native.so + libpy_pycompose.so (16KB)
         run: |
           set -euo pipefail
           NDK="${{ steps.ndk.outputs.ndk-path }}"
@@ -75,7 +75,7 @@ jobs:
           cmake --build work/build-ttf -j"$(nproc)"
           cmake --install work/build-ttf
 
-          # SDL2_mixer
+          # SDL2_mixer (built-in STB/DRMP3 decoders)
           curl -sL "https://github.com/libsdl-org/SDL_mixer/releases/download/release-${SDL2_MIXER_VER}/SDL2_mixer-${SDL2_MIXER_VER}.tar.gz" | tar -xz -C work
           cmake -S "work/SDL2_mixer-${SDL2_MIXER_VER}" -B work/build-mix "${COMMON[@]}" \
             -DBUILD_SHARED_LIBS=ON -DSDL2MIXER_SAMPLES=OFF -DSDL2MIXER_VENDORED=OFF \
@@ -95,11 +95,27 @@ jobs:
             -DSDL2_INCLUDE_DIR="$PREFIX/include/SDL2"
           cmake --build work/build-pc -j"$(nproc)"
 
+          # libpy_pycompose.so (CPython 3.14t free-threaded C-API extension, zero ctypes)
+          curl -sL "https://www.python.org/ftp/python/${PY_VER}/Python-${PY_VER}.tar.xz" | tar -xJ -C work
+          PY_SRC="$PWD/work/Python-${PY_VER}"
+          (
+            cd "$PY_SRC"
+            ./configure --disable-gil --disable-test-modules >/dev/null
+          )
+          CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${ANDROID_API}-clang"
+          "$CLANG" -shared -fPIC -O2 -DPy_GIL_DISABLED=1 \
+            -I"$PY_SRC/Include" -I"$PY_SRC" -I"$PWD/native/include" \
+            "$PWD/native/src/pycompose_pyext.c" \
+            -L"$PWD/work/build-pc" -lpycompose_native \
+            -Wl,-z,max-page-size=16384 \
+            -Wl,-soname,libpy_pycompose.so \
+            -Wl,--unresolved-symbols=ignore-in-shared-libs \
+            -o "$OUT/libpy_pycompose.so"
+
           cp -f "$PREFIX/lib/libSDL2.so" "$PREFIX/lib/libSDL2_image.so" \
                 "$PREFIX/lib/libSDL2_ttf.so" "$PREFIX/lib/libSDL2_mixer.so" \
                 work/build-pc/libpycompose_native.so "$OUT/"
 
-          # Verify 16KB LOAD alignment
           READELF="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           for so in "$OUT"/*.so; do
             echo "=== $(basename "$so") ==="
@@ -116,5 +132,5 @@ jobs:
           gh release delete "$TAG" --repo "${{ github.repository }}" --yes 2>/dev/null || true
           gh release create "$TAG" pycompose-android-arm64-16kb.tar.gz \
             --repo "${{ github.repository }}" \
-            --title "PyCompose Android arm64-v8a (16KB aligned)" \
-            --notes "Built with NDK r27c, API 26+, -Wl,-z,max-page-size=16384"
+            --title "PyCompose Android arm64-v8a (16KB aligned + CPython 3.14t)" \
+            --notes "Built with NDK r27c, API 26+, 16KB page-aligned, includes libpy_pycompose.so (zero ctypes)"
