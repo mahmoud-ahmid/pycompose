@@ -1,0 +1,29 @@
+name: PyCompose Native GPU Build
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-gpu:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Linux deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libvulkan-dev
+      - name: Build Rust Core with wgpu GPU backend
+        env:
+          PYO3_USE_ABI3_FORWARD_COMPATIBILITY: "1"
+        run: cargo build --release --features gpu
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pycompose-gpu-${{ matrix.os }}
+          path: target/release/*pycompose_core*

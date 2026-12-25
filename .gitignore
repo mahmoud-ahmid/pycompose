@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+dist/
+*.whl
+sdl2_audit.txt
+*.tar.gz

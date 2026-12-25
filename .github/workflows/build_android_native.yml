@@ -1,0 +1,118 @@
+name: Build PyCompose Android Native (16KB Aligned)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-arm64:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: "27.2.12479018"
+      ANDROID_API: "26"
+      SDL2_VER: "2.30.10"
+      SDL2_IMAGE_VER: "2.8.4"
+      SDL2_TTF_VER: "2.24.0"
+      SDL2_MIXER_VER: "2.8.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Android NDK
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r27c
+
+      - name: Build SDL2 + extensions + libpycompose_native.so (16KB page aligned)
+        run: |
+          set -euo pipefail
+          NDK="${{ steps.ndk.outputs.ndk-path }}"
+          TC="$NDK/build/cmake/android.toolchain.cmake"
+          OUT="$PWD/out/arm64-v8a"
+          PREFIX="$PWD/install"
+          mkdir -p "$OUT" "$PREFIX" work
+
+          COMMON=(
+            -DCMAKE_TOOLCHAIN_FILE="$TC"
+            -DANDROID_ABI=arm64-v8a
+            -DANDROID_PLATFORM=android-${ANDROID_API}
+            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
+            -DCMAKE_MODULE_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
+            -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          )
+
+          # SDL2
+          curl -sL "https://github.com/libsdl-org/SDL/releases/download/release-${SDL2_VER}/SDL2-${SDL2_VER}.tar.gz" | tar -xz -C work
+          cmake -S "work/SDL2-${SDL2_VER}" -B work/build-sdl2 "${COMMON[@]}" \
+            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PREFIX"
+          cmake --build work/build-sdl2 -j"$(nproc)"
+          cmake --install work/build-sdl2
+
+          # SDL2_image
+          curl -sL "https://github.com/libsdl-org/SDL_image/releases/download/release-${SDL2_IMAGE_VER}/SDL2_image-${SDL2_IMAGE_VER}.tar.gz" | tar -xz -C work
+          cmake -S "work/SDL2_image-${SDL2_IMAGE_VER}" -B work/build-img "${COMMON[@]}" \
+            -DBUILD_SHARED_LIBS=ON -DSDL2IMAGE_SAMPLES=OFF -DSDL2IMAGE_VENDORED=ON \
+            -DSDL2_DIR="$PREFIX/lib/cmake/SDL2" \
+            -DSDL2_INCLUDE_DIR="$PREFIX/include/SDL2" \
+            -DSDL2_LIBRARY="$PREFIX/lib/libSDL2.so" \
+            -DCMAKE_INSTALL_PREFIX="$PREFIX"
+          cmake --build work/build-img -j"$(nproc)"
+          cmake --install work/build-img
+
+          # SDL2_ttf
+          curl -sL "https://github.com/libsdl-org/SDL_ttf/releases/download/release-${SDL2_TTF_VER}/SDL2_ttf-${SDL2_TTF_VER}.tar.gz" | tar -xz -C work
+          cmake -S "work/SDL2_ttf-${SDL2_TTF_VER}" -B work/build-ttf "${COMMON[@]}" \
+            -DBUILD_SHARED_LIBS=ON -DSDL2TTF_SAMPLES=OFF -DSDL2TTF_VENDORED=ON \
+            -DSDL2_DIR="$PREFIX/lib/cmake/SDL2" \
+            -DSDL2_INCLUDE_DIR="$PREFIX/include/SDL2" \
+            -DSDL2_LIBRARY="$PREFIX/lib/libSDL2.so" \
+            -DCMAKE_INSTALL_PREFIX="$PREFIX"
+          cmake --build work/build-ttf -j"$(nproc)"
+          cmake --install work/build-ttf
+
+          # SDL2_mixer
+          curl -sL "https://github.com/libsdl-org/SDL_mixer/releases/download/release-${SDL2_MIXER_VER}/SDL2_mixer-${SDL2_MIXER_VER}.tar.gz" | tar -xz -C work
+          cmake -S "work/SDL2_mixer-${SDL2_MIXER_VER}" -B work/build-mix "${COMMON[@]}" \
+            -DBUILD_SHARED_LIBS=ON -DSDL2MIXER_SAMPLES=OFF -DSDL2MIXER_VENDORED=ON \
+            -DSDL2MIXER_WAVPACK=OFF -DSDL2MIXER_GME=OFF \
+            -DSDL2_DIR="$PREFIX/lib/cmake/SDL2" \
+            -DSDL2_INCLUDE_DIR="$PREFIX/include/SDL2" \
+            -DSDL2_LIBRARY="$PREFIX/lib/libSDL2.so" \
+            -DCMAKE_INSTALL_PREFIX="$PREFIX"
+          cmake --build work/build-mix -j"$(nproc)"
+          cmake --install work/build-mix
+
+          # libpycompose_native.so
+          cmake -S native -B work/build-pc "${COMMON[@]}" \
+            -DSDL2_PREBUILT_DIR="$PREFIX/lib" \
+            -DSDL2_INCLUDE_DIR="$PREFIX/include/SDL2"
+          cmake --build work/build-pc -j"$(nproc)"
+
+          cp -f "$PREFIX/lib/libSDL2.so" "$PREFIX/lib/libSDL2_image.so" \
+                "$PREFIX/lib/libSDL2_ttf.so" "$PREFIX/lib/libSDL2_mixer.so" \
+                work/build-pc/libpycompose_native.so "$OUT/"
+
+          # Verify 16KB LOAD alignment
+          READELF="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          for so in "$OUT"/*.so; do
+            echo "=== $(basename "$so") ==="
+            "$READELF" -l "$so" | grep -A1 "LOAD" | head -n 6
+          done
+
+          tar -czf pycompose-android-arm64-16kb.tar.gz -C out arm64-v8a
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="android-arm64-16kb"
+          gh release delete "$TAG" --repo "${{ github.repository }}" --yes 2>/dev/null || true
+          gh release create "$TAG" pycompose-android-arm64-16kb.tar.gz \
+            --repo "${{ github.repository }}" \
+            --title "PyCompose Android arm64-v8a (16KB aligned)" \
+            --notes "Built with NDK r27c, API 26+, -Wl,-z,max-page-size=16384"
