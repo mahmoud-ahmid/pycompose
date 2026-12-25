@@ -109,7 +109,7 @@ jobs:
             -L"$PWD/work/build-pc" -lpycompose_native \
             -Wl,-z,max-page-size=16384 \
             -Wl,-soname,libpy_pycompose.so \
-            -Wl,--unresolved-symbols=ignore-in-shared-libs \
+            -Wl,--unresolved-symbols=ignore-all -Wl,--allow-shlib-undefined \
             -o "$OUT/libpy_pycompose.so"
 
           cp -f "$PREFIX/lib/libSDL2.so" "$PREFIX/lib/libSDL2_image.so" \
