@@ -32,3 +32,19 @@ target_link_libraries(pycompose_native
     EGL
     m
 )
+
+# Clean standalone Android GPU + ANativeWindow JNI library (zero SDL2 JNI_OnLoad dependency)
+add_library(pycompose_gpu SHARED
+    src/pycompose_android_jni.c
+)
+target_include_directories(pycompose_gpu PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(pycompose_gpu
+    log
+    android
+    EGL
+    GLESv3
+    GLESv2
+    m
+)

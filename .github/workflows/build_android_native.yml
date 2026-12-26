@@ -117,7 +117,8 @@ jobs:
 
           cp -f "$PREFIX/lib/libSDL2.so" "$PREFIX/lib/libSDL2_image.so" \
                 "$PREFIX/lib/libSDL2_ttf.so" "$PREFIX/lib/libSDL2_mixer.so" \
-                work/build-pc/libpycompose_native.so "$OUT/"
+                work/build-pc/libpycompose_native.so \
+                work/build-pc/libpycompose_gpu.so "$OUT/"
 
           READELF="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           for so in "$OUT"/*.so; do
