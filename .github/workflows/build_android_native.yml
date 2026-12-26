@@ -112,6 +112,9 @@ jobs:
             -Wl,--unresolved-symbols=ignore-all -Wl,--allow-shlib-undefined \
             -o "$OUT/libpy_pycompose.so"
 
+          sudo apt-get update -qq && sudo apt-get install -y -qq patchelf >/dev/null
+          patchelf --add-needed libpython3.14t.so "$OUT/libpy_pycompose.so"
+
           cp -f "$PREFIX/lib/libSDL2.so" "$PREFIX/lib/libSDL2_image.so" \
                 "$PREFIX/lib/libSDL2_ttf.so" "$PREFIX/lib/libSDL2_mixer.so" \
                 work/build-pc/libpycompose_native.so "$OUT/"

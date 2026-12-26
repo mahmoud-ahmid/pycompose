@@ -13,6 +13,7 @@ endif()
 
 add_library(pycompose_native SHARED
     src/pycompose_native.c
+    src/pycompose_android_jni.c
 )
 
 target_include_directories(pycompose_native PRIVATE
