@@ -6,7 +6,7 @@ No WebView. No HTML/HTTP bridge.
 
 ## Features
 
-- **Native Core (`libpycompose_native.so`):** Hardware-accelerated renderer with VSync, textures/sprites, TTF UTF-8 text rendering, audio/music mixing, and multi-touch input via direct `ctypes`.
+- **Native Core (`libpycompose_native.so`):** Hardware-accelerated renderer with VSync, textures/sprites, TTF UTF-8 text rendering, audio/music mixing, and multi-touch input via native CPython 3.14t C extension (`_pycompose`, zero `ctypes` required; `ctypes` fallback outside PyStudio).
 - **Game Engine (`pycompose.game`):** `GameApp`, `Scene`, `Sprite`, `Camera`, `Rect`, `Vec2`, `Color`, fixed-cap delta-time loop.
 - **GPU UI (`pycompose.ui`):** `UIApp`, `Column`, `Row`, `Card`, `Label`, `Button`, `Slider`, `ProgressBar`.
 
@@ -40,6 +40,7 @@ Prebuilt `arm64-v8a` libraries (`16KB` page-aligned, NDK r27c, API 26+) are publ
 - `libSDL2_ttf.so`
 - `libSDL2_mixer.so`
 - `libpycompose_native.so`
+- `libpy_pycompose.so`
 
 ## License
 
