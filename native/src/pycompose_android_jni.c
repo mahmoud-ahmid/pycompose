@@ -16,6 +16,11 @@
 #define ROUND_SEGS      8
 #define DEG2RAD         0.017453292519943295f
 
+enum {
+    ROUND_PTS = (ROUND_SEGS + 1) * 4,
+    MESH_STRIDE_FLOATS = 8 /* px,py,pz, nx,ny,nz, u,v */
+};
+
 static pthread_mutex_t g_win_lock = PTHREAD_MUTEX_INITIALIZER;
 static ANativeWindow*  g_native_window = NULL;
 static int             g_surface_w = 0;
@@ -41,14 +46,36 @@ static GLint  g_tex_u_tint = -1;
 static GLint  g_tex_a_pos  = -1;
 static GLint  g_tex_a_uv   = -1;
 
-/* 3D Lit Shader (perspective + lookAt + directional light + depth test) */
-static GLuint g_3d_prog    = 0;
-static GLint  g_3d_u_mvp   = -1;
-static GLint  g_3d_u_model = -1;
-static GLint  g_3d_u_color = -1;
-static GLint  g_3d_a_pos   = -1;
-static GLint  g_3d_a_norm  = -1;
+/* 3D Box Lit Shader (with fog) */
+static GLuint g_3d_prog       = 0;
+static GLint  g_3d_u_mvp      = -1;
+static GLint  g_3d_u_model    = -1;
+static GLint  g_3d_u_color    = -1;
+static GLint  g_3d_u_cam      = -1;
+static GLint  g_3d_u_fog_col  = -1;
+static GLint  g_3d_u_fog_rng  = -1;
+static GLint  g_3d_a_pos      = -1;
+static GLint  g_3d_a_norm     = -1;
+
+/* 3D Textured Smooth Mesh Shader (VBO + hemisphere/sun/specular + fog) */
+static GLuint g_mesh_prog      = 0;
+static GLint  g_mesh_u_mvp     = -1;
+static GLint  g_mesh_u_model   = -1;
+static GLint  g_mesh_u_color   = -1;
+static GLint  g_mesh_u_cam     = -1;
+static GLint  g_mesh_u_use_tex = -1;
+static GLint  g_mesh_u_tex     = -1;
+static GLint  g_mesh_u_fog_col = -1;
+static GLint  g_mesh_u_fog_rng = -1;
+static GLint  g_mesh_a_pos     = -1;
+static GLint  g_mesh_a_norm    = -1;
+static GLint  g_mesh_a_uv      = -1;
+
 static float  g_vp_mat[16];
+static float  g_cam_pos[3]   = { 0.0f, 3.0f, 6.0f };
+static float  g_fog_color[3] = { 0.62f, 0.74f, 0.84f };
+static float  g_fog_start    = 0.0f; /* start <= 0 disables fog */
+static float  g_fog_end      = 0.0f;
 
 static pthread_mutex_t g_ev_lock = PTHREAD_MUTEX_INITIALIZER;
 static pc_event_t      g_ev_q[TOUCH_QUEUE_CAP];
@@ -98,7 +125,10 @@ static const char* VERT_3D =
     "uniform mat4 uMVP;\n"
     "uniform mat4 uModel;\n"
     "varying vec3 vNorm;\n"
+    "varying vec3 vWorldPos;\n"
     "void main() {\n"
+    "  vec4 wp = uModel * vec4(aPos, 1.0);\n"
+    "  vWorldPos = wp.xyz;\n"
     "  gl_Position = uMVP * vec4(aPos, 1.0);\n"
     "  vNorm = normalize(mat3(uModel) * aNorm);\n"
     "}\n";
@@ -106,37 +136,95 @@ static const char* VERT_3D =
 static const char* FRAG_3D =
     "precision mediump float;\n"
     "uniform vec4 uColor;\n"
+    "uniform vec3 uCamPos;\n"
+    "uniform vec3 uFogColor;\n"
+    "uniform vec2 uFogRange;\n"
     "varying vec3 vNorm;\n"
+    "varying vec3 vWorldPos;\n"
     "void main() {\n"
-    "  vec3 lightDir = normalize(vec3(0.45, 0.80, 0.55));\n"
-    "  float diff = max(dot(normalize(vNorm), lightDir), 0.0);\n"
-    "  float lit = 0.32 + 0.68 * diff;\n"
-    "  gl_FragColor = vec4(uColor.rgb * lit, uColor.a);\n"
+    "  vec3 n = normalize(vNorm);\n"
+    "  vec3 sunDir = normalize(vec3(0.45, 0.80, 0.50));\n"
+    "  float diff = max(dot(n, sunDir), 0.0);\n"
+    "  float hemi = n.y * 0.5 + 0.5;\n"
+    "  vec3 amb = mix(vec3(0.22, 0.25, 0.20), vec3(0.46, 0.52, 0.60), hemi);\n"
+    "  vec3 col = uColor.rgb * (amb + vec3(0.86, 0.82, 0.72) * diff * 0.72);\n"
+    "  if (uFogRange.y > uFogRange.x && uFogRange.x > 0.0) {\n"
+    "    float d = length(vWorldPos - uCamPos);\n"
+    "    float f = clamp((d - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0);\n"
+    "    col = mix(col, uFogColor, f);\n"
+    "  }\n"
+    "  gl_FragColor = vec4(col, uColor.a);\n"
+    "}\n";
+
+static const char* VERT_MESH =
+    "attribute vec3 aPos;\n"
+    "attribute vec3 aNorm;\n"
+    "attribute vec2 aUV;\n"
+    "uniform mat4 uMVP;\n"
+    "uniform mat4 uModel;\n"
+    "varying vec3 vNorm;\n"
+    "varying vec3 vWorldPos;\n"
+    "varying vec2 vUV;\n"
+    "void main() {\n"
+    "  vec4 wp = uModel * vec4(aPos, 1.0);\n"
+    "  vWorldPos = wp.xyz;\n"
+    "  gl_Position = uMVP * vec4(aPos, 1.0);\n"
+    "  vNorm = normalize(mat3(uModel) * aNorm);\n"
+    "  vUV = aUV;\n"
+    "}\n";
+
+static const char* FRAG_MESH =
+    "precision mediump float;\n"
+    "uniform vec4 uColor;\n"
+    "uniform vec3 uCamPos;\n"
+    "uniform float uUseTex;\n"
+    "uniform sampler2D uTex;\n"
+    "uniform vec3 uFogColor;\n"
+    "uniform vec2 uFogRange;\n"
+    "varying vec3 vNorm;\n"
+    "varying vec3 vWorldPos;\n"
+    "varying vec2 vUV;\n"
+    "void main() {\n"
+    "  vec4 base = uColor;\n"
+    "  if (uUseTex > 0.5) {\n"
+    "    vec4 tex = texture2D(uTex, vUV);\n"
+    "    base = tex * uColor;\n"
+    "  }\n"
+    "  if (base.a < 0.04) discard;\n"
+    "  vec3 n = normalize(vNorm);\n"
+    "  vec3 sunDir = normalize(vec3(0.45, 0.80, 0.50));\n"
+    "  vec3 viewDir = normalize(uCamPos - vWorldPos);\n"
+    "  vec3 halfVec = normalize(sunDir + viewDir);\n"
+    "  float diff = max(dot(n, sunDir), 0.0);\n"
+    "  float spec = pow(max(dot(n, halfVec), 0.0), 24.0) * 0.22;\n"
+    "  float hemi = n.y * 0.5 + 0.5;\n"
+    "  vec3 amb = mix(vec3(0.20, 0.24, 0.19), vec3(0.48, 0.55, 0.64), hemi);\n"
+    "  vec3 lit = amb + vec3(0.95, 0.90, 0.78) * diff * 0.78;\n"
+    "  vec3 col = base.rgb * lit + vec3(1.0, 0.96, 0.88) * spec;\n"
+    "  if (uFogRange.y > uFogRange.x && uFogRange.x > 0.0) {\n"
+    "    float d = length(vWorldPos - uCamPos);\n"
+    "    float f = clamp((d - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0);\n"
+    "    col = mix(col, uFogColor, f);\n"
+    "  }\n"
+    "  gl_FragColor = vec4(col, base.a);\n"
     "}\n";
 
 /* Unit cube: 36 vertices (pos xyz + normal xyz) */
 static const float CUBE_VERTS[36 * 6] = {
-    /* Front (+Z) */
     -0.5f,-0.5f, 0.5f,  0,0,1,   0.5f,-0.5f, 0.5f,  0,0,1,   0.5f, 0.5f, 0.5f,  0,0,1,
     -0.5f,-0.5f, 0.5f,  0,0,1,   0.5f, 0.5f, 0.5f,  0,0,1,  -0.5f, 0.5f, 0.5f,  0,0,1,
-    /* Back (-Z) */
      0.5f,-0.5f,-0.5f,  0,0,-1, -0.5f,-0.5f,-0.5f,  0,0,-1, -0.5f, 0.5f,-0.5f,  0,0,-1,
      0.5f,-0.5f,-0.5f,  0,0,-1, -0.5f, 0.5f,-0.5f,  0,0,-1,  0.5f, 0.5f,-0.5f,  0,0,-1,
-    /* Left (-X) */
     -0.5f,-0.5f,-0.5f, -1,0,0,  -0.5f,-0.5f, 0.5f, -1,0,0,  -0.5f, 0.5f, 0.5f, -1,0,0,
     -0.5f,-0.5f,-0.5f, -1,0,0,  -0.5f, 0.5f, 0.5f, -1,0,0,  -0.5f, 0.5f,-0.5f, -1,0,0,
-    /* Right (+X) */
      0.5f,-0.5f, 0.5f,  1,0,0,   0.5f,-0.5f,-0.5f,  1,0,0,   0.5f, 0.5f,-0.5f,  1,0,0,
      0.5f,-0.5f, 0.5f,  1,0,0,   0.5f, 0.5f,-0.5f,  1,0,0,   0.5f, 0.5f, 0.5f,  1,0,0,
-    /* Top (+Y) */
     -0.5f, 0.5f, 0.5f,  0,1,0,   0.5f, 0.5f, 0.5f,  0,1,0,   0.5f, 0.5f,-0.5f,  0,1,0,
     -0.5f, 0.5f, 0.5f,  0,1,0,   0.5f, 0.5f,-0.5f,  0,1,0,  -0.5f, 0.5f,-0.5f,  0,1,0,
-    /* Bottom (-Y) */
     -0.5f,-0.5f,-0.5f,  0,-1,0,  0.5f,-0.5f,-0.5f,  0,-1,0,  0.5f,-0.5f, 0.5f,  0,-1,0,
     -0.5f,-0.5f,-0.5f,  0,-1,0,  0.5f,-0.5f, 0.5f,  0,-1,0, -0.5f,-0.5f, 0.5f,  0,-1,0
 };
 
-/* Minimal column-major 4x4 matrix math */
 static void mat4_identity(float m[16]) {
     memset(m, 0, sizeof(float) * 16);
     m[0] = m[5] = m[10] = m[15] = 1.0f;
@@ -282,9 +370,10 @@ ANativeWindow* pc_android_get_window(int* out_w, int* out_h) {
 static void shutdown_gl_locked(void) {
     if (g_display != EGL_NO_DISPLAY) {
         eglMakeCurrent(g_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        if (g_prog)     { glDeleteProgram(g_prog);     g_prog = 0; }
-        if (g_tex_prog) { glDeleteProgram(g_tex_prog); g_tex_prog = 0; }
-        if (g_3d_prog)  { glDeleteProgram(g_3d_prog);  g_3d_prog = 0; }
+        if (g_prog)      { glDeleteProgram(g_prog);      g_prog = 0; }
+        if (g_tex_prog)  { glDeleteProgram(g_tex_prog);  g_tex_prog = 0; }
+        if (g_3d_prog)   { glDeleteProgram(g_3d_prog);   g_3d_prog = 0; }
+        if (g_mesh_prog) { glDeleteProgram(g_mesh_prog); g_mesh_prog = 0; }
         if (g_egl_ctx != EGL_NO_CONTEXT)  { eglDestroyContext(g_display, g_egl_ctx); g_egl_ctx = EGL_NO_CONTEXT; }
         if (g_egl_surf != EGL_NO_SURFACE) { eglDestroySurface(g_display, g_egl_surf); g_egl_surf = EGL_NO_SURFACE; }
         eglTerminate(g_display);
@@ -298,6 +387,26 @@ static void use_2d_solid(float r, float g, float b, float a) {
     glUniform2f(g_u_res, (float)(g_surface_w > 0 ? g_surface_w : 1),
                          (float)(g_surface_h > 0 ? g_surface_h : 1));
     glUniform4f(g_u_color, r, g, b, a);
+}
+
+static jint upload_texture_internal(JNIEnv* env, jbyteArray rgba_bytes, jint w, jint h, GLint wrap_mode) {
+    if (!g_gl_ready || !rgba_bytes || w <= 0 || h <= 0) return 0;
+    jsize len = (*env)->GetArrayLength(env, rgba_bytes);
+    if (len < w * h * 4) return 0;
+    jbyte* ptr = (*env)->GetByteArrayElements(env, rgba_bytes, NULL);
+    if (!ptr) return 0;
+
+    GLuint tid = 0;
+    glGenTextures(1, &tid);
+    glBindTexture(GL_TEXTURE_2D, tid);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap_mode);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap_mode);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, ptr);
+    (*env)->ReleaseByteArrayElements(env, rgba_bytes, ptr, JNI_ABORT);
+    return (jint)tid;
 }
 
 JNIEXPORT void JNICALL
@@ -383,10 +492,11 @@ Java_com_pystudio_app_SdlSurfaceActivity_nativeGlInit(JNIEnv* env, jobject thiz)
 
     eglSwapInterval(g_display, 1);
 
-    g_prog     = link_program(VERT_2D, FRAG_2D);
-    g_tex_prog = link_program(VERT_TEX, FRAG_TEX);
-    g_3d_prog  = link_program(VERT_3D, FRAG_3D);
-    if (!g_prog || !g_tex_prog || !g_3d_prog) {
+    g_prog      = link_program(VERT_2D, FRAG_2D);
+    g_tex_prog  = link_program(VERT_TEX, FRAG_TEX);
+    g_3d_prog   = link_program(VERT_3D, FRAG_3D);
+    g_mesh_prog = link_program(VERT_MESH, FRAG_MESH);
+    if (!g_prog || !g_tex_prog || !g_3d_prog || !g_mesh_prog) {
         shutdown_gl_locked(); pthread_mutex_unlock(&g_win_lock); return -5;
     }
 
@@ -400,11 +510,26 @@ Java_com_pystudio_app_SdlSurfaceActivity_nativeGlInit(JNIEnv* env, jobject thiz)
     g_tex_a_pos  = glGetAttribLocation(g_tex_prog, "aPos");
     g_tex_a_uv   = glGetAttribLocation(g_tex_prog, "aUV");
 
-    g_3d_u_mvp   = glGetUniformLocation(g_3d_prog, "uMVP");
-    g_3d_u_model = glGetUniformLocation(g_3d_prog, "uModel");
-    g_3d_u_color = glGetUniformLocation(g_3d_prog, "uColor");
-    g_3d_a_pos   = glGetAttribLocation(g_3d_prog, "aPos");
-    g_3d_a_norm  = glGetAttribLocation(g_3d_prog, "aNorm");
+    g_3d_u_mvp     = glGetUniformLocation(g_3d_prog, "uMVP");
+    g_3d_u_model   = glGetUniformLocation(g_3d_prog, "uModel");
+    g_3d_u_color   = glGetUniformLocation(g_3d_prog, "uColor");
+    g_3d_u_cam     = glGetUniformLocation(g_3d_prog, "uCamPos");
+    g_3d_u_fog_col = glGetUniformLocation(g_3d_prog, "uFogColor");
+    g_3d_u_fog_rng = glGetUniformLocation(g_3d_prog, "uFogRange");
+    g_3d_a_pos     = glGetAttribLocation(g_3d_prog, "aPos");
+    g_3d_a_norm    = glGetAttribLocation(g_3d_prog, "aNorm");
+
+    g_mesh_u_mvp     = glGetUniformLocation(g_mesh_prog, "uMVP");
+    g_mesh_u_model   = glGetUniformLocation(g_mesh_prog, "uModel");
+    g_mesh_u_color   = glGetUniformLocation(g_mesh_prog, "uColor");
+    g_mesh_u_cam     = glGetUniformLocation(g_mesh_prog, "uCamPos");
+    g_mesh_u_use_tex = glGetUniformLocation(g_mesh_prog, "uUseTex");
+    g_mesh_u_tex     = glGetUniformLocation(g_mesh_prog, "uTex");
+    g_mesh_u_fog_col = glGetUniformLocation(g_mesh_prog, "uFogColor");
+    g_mesh_u_fog_rng = glGetUniformLocation(g_mesh_prog, "uFogRange");
+    g_mesh_a_pos     = glGetAttribLocation(g_mesh_prog, "aPos");
+    g_mesh_a_norm    = glGetAttribLocation(g_mesh_prog, "aNorm");
+    g_mesh_a_uv      = glGetAttribLocation(g_mesh_prog, "aUV");
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -533,23 +658,18 @@ Java_com_pystudio_app_SdlSurfaceActivity_nativeGlFillRoundRect(
         Java_com_pystudio_app_SdlSurfaceActivity_nativeGlFillRect(env, thiz, x, y, w, h, r, g, b, a);
         return;
     }
-    enum { ROUND_PTS = (ROUND_SEGS + 1) * 4 };
     float v[(ROUND_PTS + 2) * 2];
     int idx = 0;
     v[idx++] = x + w * 0.5f;
     v[idx++] = y + h * 0.5f;
-    const float cxs[4] = { x + w - rad, x + w - rad, x + rad,     x + rad };
-    const float cys[4] = { y + h - rad, y + rad,     y + rad,     y + h - rad };
-    const float a0s[4] = { 0.0f,        1.5707963f,  3.1415926f,  4.7123889f };
-    /* Actually top-down y: bottom-right (0..pi/2), bottom-left (pi/2..pi), top-left (pi..3pi/2), top-right (3pi/2..2pi) */
-    const float cxs2[4] = { x + w - rad, x + rad,     x + rad,     x + w - rad };
-    const float cys2[4] = { y + h - rad, y + h - rad, y + rad,     y + rad };
-    (void)cxs; (void)cys;
+    const float a0s[4] = { 0.0f, 1.5707963f, 3.1415926f, 4.7123889f };
+    const float cxs[4] = { x + w - rad, x + rad, x + rad, x + w - rad };
+    const float cys[4] = { y + h - rad, y + h - rad, y + rad, y + rad };
     for (int c = 0; c < 4; ++c) {
         for (int s = 0; s <= ROUND_SEGS; ++s) {
             float ang = a0s[c] + (1.5707963f * (float)s / (float)ROUND_SEGS);
-            v[idx++] = cxs2[c] + cosf(ang) * rad;
-            v[idx++] = cys2[c] + sinf(ang) * rad;
+            v[idx++] = cxs[c] + cosf(ang) * rad;
+            v[idx++] = cys[c] + sinf(ang) * rad;
         }
     }
     v[idx++] = v[2];
@@ -566,23 +686,15 @@ Java_com_pystudio_app_SdlSurfaceActivity_nativeGlUploadTexture(
     JNIEnv* env, jobject thiz, jbyteArray rgba_bytes, jint w, jint h
 ) {
     (void)thiz;
-    if (!g_gl_ready || !rgba_bytes || w <= 0 || h <= 0) return 0;
-    jsize len = (*env)->GetArrayLength(env, rgba_bytes);
-    if (len < w * h * 4) return 0;
-    jbyte* ptr = (*env)->GetByteArrayElements(env, rgba_bytes, NULL);
-    if (!ptr) return 0;
+    return upload_texture_internal(env, rgba_bytes, w, h, GL_CLAMP_TO_EDGE);
+}
 
-    GLuint tid = 0;
-    glGenTextures(1, &tid);
-    glBindTexture(GL_TEXTURE_2D, tid);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, ptr);
-    (*env)->ReleaseByteArrayElements(env, rgba_bytes, ptr, JNI_ABORT);
-    return (jint)tid;
+JNIEXPORT jint JNICALL
+Java_com_pystudio_app_SdlSurfaceActivity_nativeGlUploadTextureRepeat(
+    JNIEnv* env, jobject thiz, jbyteArray rgba_bytes, jint w, jint h
+) {
+    (void)thiz;
+    return upload_texture_internal(env, rgba_bytes, w, h, GL_REPEAT);
 }
 
 JNIEXPORT void JNICALL
@@ -638,6 +750,95 @@ Java_com_pystudio_app_SdlSurfaceActivity_nativeGlDeleteTexture(JNIEnv* env, jobj
 }
 
 JNIEXPORT void JNICALL
+Java_com_pystudio_app_SdlSurfaceActivity_nativeGlSetFog(
+    JNIEnv* env, jobject thiz, jfloat r, jfloat g, jfloat b, jfloat start, jfloat end
+) {
+    (void)env; (void)thiz;
+    g_fog_color[0] = r;
+    g_fog_color[1] = g;
+    g_fog_color[2] = b;
+    g_fog_start = start;
+    g_fog_end = end;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_pystudio_app_SdlSurfaceActivity_nativeGlUploadMesh(
+    JNIEnv* env, jobject thiz, jfloatArray data
+) {
+    (void)thiz;
+    if (!g_gl_ready || !data) return 0;
+    jsize len = (*env)->GetArrayLength(env, data);
+    if (len < MESH_STRIDE_FLOATS * 3) return 0;
+    jfloat* ptr = (*env)->GetFloatArrayElements(env, data, NULL);
+    if (!ptr) return 0;
+
+    GLuint vbo = 0;
+    glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(len * (jsize)sizeof(float)), ptr, GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    (*env)->ReleaseFloatArrayElements(env, data, ptr, JNI_ABORT);
+    return (jint)vbo;
+}
+
+JNIEXPORT void JNICALL
+Java_com_pystudio_app_SdlSurfaceActivity_nativeGlDrawMesh(
+    JNIEnv* env, jobject thiz,
+    jint vbo_id, jint vert_count, jint tex_id,
+    jfloat x, jfloat y, jfloat z,
+    jfloat sx, jfloat sy, jfloat sz,
+    jfloat rx, jfloat ry, jfloat rz,
+    jfloat r, jfloat g, jfloat b, jfloat a
+) {
+    (void)env; (void)thiz;
+    if (!g_gl_ready || vbo_id <= 0 || vert_count < 3) return;
+
+    float model[16], mvp[16];
+    mat4_model_trs(model, x, y, z, sx, sy, sz, rx, ry, rz);
+    mat4_mul(mvp, g_vp_mat, model);
+
+    glUseProgram(g_mesh_prog);
+    glUniformMatrix4fv(g_mesh_u_mvp, 1, GL_FALSE, mvp);
+    glUniformMatrix4fv(g_mesh_u_model, 1, GL_FALSE, model);
+    glUniform4f(g_mesh_u_color, r, g, b, a);
+    glUniform3f(g_mesh_u_cam, g_cam_pos[0], g_cam_pos[1], g_cam_pos[2]);
+    glUniform3f(g_mesh_u_fog_col, g_fog_color[0], g_fog_color[1], g_fog_color[2]);
+    glUniform2f(g_mesh_u_fog_rng, g_fog_start, g_fog_end);
+
+    if (tex_id > 0) {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, (GLuint)tex_id);
+        glUniform1i(g_mesh_u_tex, 0);
+        glUniform1f(g_mesh_u_use_tex, 1.0f);
+    } else {
+        glUniform1f(g_mesh_u_use_tex, 0.0f);
+    }
+
+    glBindBuffer(GL_ARRAY_BUFFER, (GLuint)vbo_id);
+    const GLsizei stride = MESH_STRIDE_FLOATS * (GLsizei)sizeof(float);
+    glEnableVertexAttribArray((GLuint)g_mesh_a_pos);
+    glEnableVertexAttribArray((GLuint)g_mesh_a_norm);
+    glEnableVertexAttribArray((GLuint)g_mesh_a_uv);
+    glVertexAttribPointer((GLuint)g_mesh_a_pos,  3, GL_FLOAT, GL_FALSE, stride, (const void*)0);
+    glVertexAttribPointer((GLuint)g_mesh_a_norm, 3, GL_FLOAT, GL_FALSE, stride, (const void*)(3 * sizeof(float)));
+    glVertexAttribPointer((GLuint)g_mesh_a_uv,   2, GL_FLOAT, GL_FALSE, stride, (const void*)(6 * sizeof(float)));
+    glDrawArrays(GL_TRIANGLES, 0, vert_count);
+    glDisableVertexAttribArray((GLuint)g_mesh_a_pos);
+    glDisableVertexAttribArray((GLuint)g_mesh_a_norm);
+    glDisableVertexAttribArray((GLuint)g_mesh_a_uv);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+JNIEXPORT void JNICALL
+Java_com_pystudio_app_SdlSurfaceActivity_nativeGlDeleteMesh(JNIEnv* env, jobject thiz, jint vbo_id) {
+    (void)env; (void)thiz;
+    if (!g_gl_ready || vbo_id <= 0) return;
+    GLuint id = (GLuint)vbo_id;
+    glDeleteBuffers(1, &id);
+}
+
+JNIEXPORT void JNICALL
 Java_com_pystudio_app_SdlSurfaceActivity_nativeGlBegin3D(
     JNIEnv* env, jobject thiz,
     jfloat fov_deg, jfloat cam_x, jfloat cam_y, jfloat cam_z,
@@ -645,9 +846,13 @@ Java_com_pystudio_app_SdlSurfaceActivity_nativeGlBegin3D(
 ) {
     (void)env; (void)thiz;
     if (!g_gl_ready) return;
+    g_cam_pos[0] = cam_x;
+    g_cam_pos[1] = cam_y;
+    g_cam_pos[2] = cam_z;
+
     float aspect = (g_surface_h > 0) ? ((float)g_surface_w / (float)g_surface_h) : 1.0f;
     float proj[16], view[16];
-    mat4_perspective(proj, fov_deg > 1.0f ? fov_deg : 60.0f, aspect, 0.1f, 200.0f);
+    mat4_perspective(proj, fov_deg > 1.0f ? fov_deg : 60.0f, aspect, 0.15f, 240.0f);
     mat4_look_at(view, cam_x, cam_y, cam_z, tx, ty, tz);
     mat4_mul(g_vp_mat, proj, view);
 
@@ -675,6 +880,9 @@ Java_com_pystudio_app_SdlSurfaceActivity_nativeGlDrawBox3D(
     glUniformMatrix4fv(g_3d_u_mvp, 1, GL_FALSE, mvp);
     glUniformMatrix4fv(g_3d_u_model, 1, GL_FALSE, model);
     glUniform4f(g_3d_u_color, r, g, b, a);
+    glUniform3f(g_3d_u_cam, g_cam_pos[0], g_cam_pos[1], g_cam_pos[2]);
+    glUniform3f(g_3d_u_fog_col, g_fog_color[0], g_fog_color[1], g_fog_color[2]);
+    glUniform2f(g_3d_u_fog_rng, g_fog_start, g_fog_end);
 
     glEnableVertexAttribArray((GLuint)g_3d_a_pos);
     glEnableVertexAttribArray((GLuint)g_3d_a_norm);
