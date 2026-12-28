@@ -319,7 +319,7 @@ Java_com_pystudio_app_SdlSurfaceActivity_nativeSetSurface(
         g_surface_h = 0;
     }
     pthread_mutex_unlock(&g_win_lock);
-    push_ev(PC_EV_RESIZE, 0, (float)width, (float)height);
+    push_ev(7, 0, (float)width, (float)height);
 }
 
 JNIEXPORT void JNICALL
@@ -334,7 +334,7 @@ Java_com_pystudio_app_SdlSurfaceActivity_nativeSurfaceDestroyed(JNIEnv* env, job
     g_surface_w = 0;
     g_surface_h = 0;
     pthread_mutex_unlock(&g_win_lock);
-    push_ev(PC_EV_QUIT, 0, 0.0f, 0.0f);
+    push_ev(1, 0, 0.0f, 0.0f);
 }
 
 JNIEXPORT void JNICALL
@@ -533,8 +533,8 @@ Java_com_pystudio_app_SdlSurfaceActivity_nativeGlFillRoundRect(
         Java_com_pystudio_app_SdlSurfaceActivity_nativeGlFillRect(env, thiz, x, y, w, h, r, g, b, a);
         return;
     }
-    const int pts = (ROUND_SEGS + 1) * 4;
-    float v[(pts + 2) * 2];
+    enum { ROUND_PTS = (ROUND_SEGS + 1) * 4 };
+    float v[(ROUND_PTS + 2) * 2];
     int idx = 0;
     v[idx++] = x + w * 0.5f;
     v[idx++] = y + h * 0.5f;
@@ -557,7 +557,7 @@ Java_com_pystudio_app_SdlSurfaceActivity_nativeGlFillRoundRect(
     use_2d_solid(r, g, b, a);
     glEnableVertexAttribArray((GLuint)g_a_pos);
     glVertexAttribPointer((GLuint)g_a_pos, 2, GL_FLOAT, GL_FALSE, 0, v);
-    glDrawArrays(GL_TRIANGLE_FAN, 0, pts + 2);
+    glDrawArrays(GL_TRIANGLE_FAN, 0, ROUND_PTS + 2);
     glDisableVertexAttribArray((GLuint)g_a_pos);
 }
 
