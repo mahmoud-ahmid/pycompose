@@ -1,3 +1,5 @@
+"""GPU UI widgets: Widget, Column, Row, Card, Label, Button, ProgressBar, Slider, and UIApp."""
+
 from __future__ import annotations
 
 from typing import Callable, Optional
@@ -150,8 +152,9 @@ class Label(Widget):
 
     def draw(self, eng: NativeEngine, font_id: Optional[int]) -> None:
         super().draw(eng, font_id)
-        if font_id is not None and self.text:
-            eng.draw_text(font_id, self.text, self.bounds.x, self.bounds.y + 8.0, self.color)
+        if self.text:
+            eng.color(*self.color)
+            eng.draw_text(self.text, self.bounds.x, self.bounds.y + 8.0, float(font_id or 36))
 
 
 class Button(Widget):
@@ -187,8 +190,9 @@ class Button(Widget):
     def draw(self, eng: NativeEngine, font_id: Optional[int]) -> None:
         eng.color(*(self.pressed_bg if self._pressed_id is not None else self.normal_bg))
         eng.fill_rect(self.bounds.x, self.bounds.y, self.bounds.w, self.bounds.h)
-        if font_id is not None and self.text:
-            eng.draw_text(font_id, self.text, self.bounds.x + 20.0, self.bounds.y + self.bounds.h * 0.25, self.text_color)
+        if self.text:
+            eng.color(*self.text_color)
+            eng.draw_text(self.text, self.bounds.x + 20.0, self.bounds.y + self.bounds.h * 0.25, float(font_id or 36))
 
 
 class ProgressBar(Widget):
@@ -269,8 +273,7 @@ class UIApp:
 
     def run(self) -> None:
         self.engine.init(title=self.title, fullscreen=True)
-        if self.font_path:
-            self.font_id = self.engine.load_font(self.font_path, self.font_size)
+        self.font_id = int(self.font_size)
         w, h = self.engine.size()
         self.root.layout(Rect(0.0, 0.0, float(w), float(h)))
         running = True

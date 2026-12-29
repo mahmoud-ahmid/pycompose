@@ -1,16 +1,18 @@
-# PyCompose (Android)
+# PyCompose (v0.4.0-alpha)
 
-Android-only native GPU UI and 2D game engine for Python, built directly on **SDL2**, **SDL2_image**, **SDL2_ttf**, **SDL2_mixer**, and **OpenGL ES** (`arm64-v8a`, 16KB page-aligned for Android 15/16).
+Android / PyStudio native GPU game and UI engine (**OpenGL ES 2.0 + ANativeWindow + SoundPool**) for Python.
 
-No WebView. No HTML/HTTP bridge.
+> **Status:** Experimental Alpha (`0.4.0a1`) targeting **PyStudio** on Android (`arm64-v8a`). Earlier experiments (Rust/WGPU/HTTP) have been moved to `legacy/`.
 
-## Features
+## What Works Today
+- **Direct GPU Engine (`NativeEngine`):** 2D/3D rendering, 1024x1024 PCF shadow mapping, procedural skybox, normal mapping, UTF-8 / Arabic RTL text, SoundPool audio, and multi-touch input.
+- **Game Helpers (`pycompose.game`):** `GameApp`, `Scene`, `Sprite`, `Camera`, `Rect`, `Vec2`, `Color`.
+- **UI Widgets (`pycompose.ui`):** `UIApp`, `Column`, `Row`, `Card`, `Label`, `Button`, `Slider`, `ProgressBar`.
+- **3D Meshes & Textures (`pycompose.mesh`):** Smooth terrain, cylinder, cone, sphere/rock, `.obj` loader, procedural noise textures, and tangent-space normal maps.
+- **Procedural Audio (`pycompose.audio`):** Zero-asset WAV generators (`make_gunshot_wav`, `make_hit_wav`, `make_jump_wav`, `make_reload_wav`).
+- **Editor Autocomplete:** Public methods include type annotations and concise English docstrings (parameters, behavior, and return values) for IDE tooltips in PyStudio and VS Code.
 
-- **Native Core (`libpycompose_native.so`):** Hardware-accelerated renderer with VSync, textures/sprites, TTF UTF-8 text rendering, audio/music mixing, and multi-touch input via native CPython 3.14t C extension (`_pycompose`, zero `ctypes` required; `ctypes` fallback outside PyStudio).
-- **Game Engine (`pycompose.game`):** `GameApp`, `Scene`, `Sprite`, `Camera`, `Rect`, `Vec2`, `Color`, fixed-cap delta-time loop.
-- **GPU UI (`pycompose.ui`):** `UIApp`, `Column`, `Row`, `Card`, `Label`, `Button`, `Slider`, `ProgressBar`.
-
-## Quick Start (Game + Touch)
+## Quick Start (inside PyStudio)
 
 ```python
 from pycompose import Color, Event, GameApp, Scene
@@ -27,21 +29,17 @@ class Demo(Scene):
     def draw(self, app, eng):
         eng.clear(*Color.DARK_BG)
         eng.color(*Color.CYAN)
-        eng.fill_circle(self.x, self.y, 40.0)
+        eng.fill_circle(self.x, self.y, 44.0)
 
 GameApp("PyCompose Demo").run(scene=Demo())
 ```
 
-## Native Libraries
+## Running Tests
 
-Prebuilt `arm64-v8a` libraries (`16KB` page-aligned, NDK r27c, API 26+) are published in **GitHub Releases** under tag `android-arm64-16kb`:
-- `libSDL2.so`
-- `libSDL2_image.so`
-- `libSDL2_ttf.so`
-- `libSDL2_mixer.so`
-- `libpycompose_native.so`
-- `libpy_pycompose.so`
+```bash
+python3 -m unittest discover -s tests -v
+```
 
 ## License
 
-MIT
+[MIT](LICENSE)

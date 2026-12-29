@@ -1,7 +1,10 @@
 __pycache__/
 *.pyc
 dist/
+build/
+*.egg-info/
 *.whl
-sdl2_audit.txt
 *.tar.gz
+target/
+sdl2_audit.txt
 pycompose/libs/

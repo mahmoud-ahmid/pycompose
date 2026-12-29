@@ -1,12 +1,12 @@
 from __future__ import annotations
 
+import os
+import socket
+import struct
+import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Optional
-
-try:
-    import _pycompose as _cext  # Fast native CPython C extension (works without _ctypes!)
-except ImportError:
-    _cext = None
 
 
 @dataclass(frozen=True)
@@ -29,166 +29,346 @@ class Event:
 
 
 class NativeEngine:
+    """Connects Python directly to PyStudio's live ANativeWindow GLSL 2D/3D GPU engine."""
+
     def __init__(self, lib_path: Optional[str] = None) -> None:
-        if _cext is not None:
-            self.backend = "c-ext"
-            self.lib_path = getattr(_cext, "__file__", "_pycompose (native C)")
-            self._c = _cext
-        else:
-            import ctypes
-            import os
-            from pathlib import Path
+        self.backend = "pystudio-glsl-gpu-v4"
+        self.lib_path = "ANativeWindow + OpenGL ES 2.0 2D/3D (libpycompose_gpu.so)"
+        self._sock: Optional[socket.socket] = None
+        self._buf = bytearray()
+        self._w = 1080
+        self._h = 2179
+        self._cr, self._cg, self._cb, self._ca = 1.0, 1.0, 1.0, 1.0
+        self._events: list[Event] = []
+        self._t0 = time.perf_counter()
+        self._next_tex = 1
+        self._next_mesh = 1
+        self._next_sound = 1
 
-            class _CEvent(ctypes.Structure):
-                _fields_ = [
-                    ("type", ctypes.c_int32),
-                    ("id", ctypes.c_int32),
-                    ("x", ctypes.c_float),
-                    ("y", ctypes.c_float),
-                    ("dx", ctypes.c_float),
-                    ("dy", ctypes.c_float),
-                ]
+    def _info_path(self) -> Path:
+        base = os.environ.get("PYSTUDIO_ENV_DIR") or os.path.abspath(os.path.join(os.environ.get("PYTHONHOME", os.getcwd()), ".."))
+        return Path(base) / "pycompose_gpu.info"
 
-            env_dir = os.environ.get("PYCOMPOSE_NATIVE_DIR") or os.environ.get("PYSTUDIO_NATIVE_DIR")
-            candidates = []
-            if env_dir:
-                candidates.append(Path(env_dir) / "libpycompose_native.so")
-            here = Path(__file__).resolve().parent
-            candidates.extend([here / "libpycompose_native.so", here / "libs" / "arm64-v8a" / "libpycompose_native.so"])
-            resolved = next((str(p) for p in candidates if p.is_file()), "libpycompose_native.so")
-
-            L = ctypes.CDLL(resolved)
-            L.pc_init.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
-            L.pc_init.restype = ctypes.c_int
-            L.pc_get_size.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
-            L.pc_get_time_ms.restype = ctypes.c_double
-            L.pc_clear.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint8]
-            L.pc_set_draw_color.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint8]
-            L.pc_fill_rect.argtypes = [ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float]
-            L.pc_draw_rect.argtypes = [ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float]
-            L.pc_draw_line.argtypes = [ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float]
-            L.pc_fill_circle.argtypes = [ctypes.c_float, ctypes.c_float, ctypes.c_float]
-            L.pc_load_texture.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
-            L.pc_load_texture.restype = ctypes.c_int
-            L.pc_free_texture.argtypes = [ctypes.c_int]
-            L.pc_draw_texture.argtypes = [ctypes.c_int, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_int, ctypes.c_int]
-            L.pc_load_font.argtypes = [ctypes.c_char_p, ctypes.c_int]
-            L.pc_load_font.restype = ctypes.c_int
-            L.pc_draw_text.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_float, ctypes.c_float, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint8]
-            L.pc_draw_text.restype = ctypes.c_int
-            L.pc_load_sound.argtypes = [ctypes.c_char_p]
-            L.pc_load_sound.restype = ctypes.c_int
-            L.pc_play_sound.argtypes = [ctypes.c_int, ctypes.c_int]
-            L.pc_poll_event.argtypes = [ctypes.POINTER(_CEvent)]
-            L.pc_poll_event.restype = ctypes.c_int
-            L.pc_last_error.restype = ctypes.c_char_p
-
-            self.backend = "ctypes"
-            self.lib_path = resolved
-            self._lib = L
-            self._CEvent = _CEvent
-            self._c = None
-
-    def last_error(self) -> str:
-        if self._c:
-            return self._c.last_error()
-        raw = self._lib.pc_last_error()
-        return raw.decode("utf-8", errors="replace") if raw else ""
-
-    def init(self, title: str = "PyCompose", width: int = 720, height: int = 1280, fullscreen: bool = True) -> None:
-        if self._c:
-            self._c.init(title, width, height, 1 if fullscreen else 0)
+    def init(self, title: str = "PyCompose", width: int = 1080, height: int = 2179, fullscreen: bool = True) -> None:
+        """Open the GPU surface and connect to PyStudio. Args: title, width, height, fullscreen. Returns: None."""
+        if self._sock is not None:
             return
-        rc = self._lib.pc_init(title.encode("utf-8"), width, height, 1 if fullscreen else 0)
-        if rc != 0:
-            raise RuntimeError(f"pc_init failed ({rc}): {self.last_error()}")
+
+        info_file = self._info_path()
+        try:
+            if info_file.is_file():
+                info_file.unlink()
+        except OSError:
+            pass
+
+        try:
+            import pystudio_device as dev
+            dev.sdl_open(title)
+        except Exception:
+            pass
+
+        port = 0
+        sock = None
+        last_err = "no attempt"
+        deadline = time.time() + 10.0
+        while time.time() < deadline:
+            try:
+                if info_file.is_file():
+                    parts = info_file.read_text(encoding="utf-8").strip().split(",")
+                    if len(parts) == 3:
+                        p_num = int(parts[0])
+                        self._w = int(parts[1])
+                        self._h = int(parts[2])
+                        if p_num > 0:
+                            port = p_num
+            except Exception:
+                pass
+
+            if port > 0:
+                for fam, addr in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+                    try:
+                        s = socket.socket(fam, socket.SOCK_STREAM)
+                        s.settimeout(0.5)
+                        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        s.connect((addr, port))
+                        s.settimeout(None)
+                        sock = s
+                        break
+                    except OSError as e:
+                        last_err = f"{addr}:{port} -> {type(e).__name__}: {e}"
+                        try:
+                            s.close()
+                        except Exception:
+                            pass
+                if sock is not None:
+                    break
+            time.sleep(0.06)
+
+        if port <= 0:
+            raise RuntimeError("GPU surface server did not start in time.")
+        if sock is None:
+            raise RuntimeError(f"Could not connect to PyCompose GPU surface on port {port} ({last_err})")
+        self._sock = sock
+        self._buf.clear()
 
     def quit(self) -> None:
-        if self._c:
-            self._c.quit()
-        else:
-            self._lib.pc_quit()
+        """Close the GPU surface connection and release the socket. Takes no arguments."""
+        if self._sock is not None:
+            try:
+                self._sock.sendall(b"\x05")
+            except OSError:
+                pass
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None
 
     def size(self) -> tuple[int, int]:
-        if self._c:
-            return self._c.size()
-        import ctypes
-        w, h = ctypes.c_int(0), ctypes.c_int(0)
-        self._lib.pc_get_size(ctypes.byref(w), ctypes.byref(h))
-        return w.value, h.value
+        """Return current surface dimensions as (width, height). Takes no arguments."""
+        return self._w, self._h
 
     def time_ms(self) -> float:
-        return float(self._c.time_ms() if self._c else self._lib.pc_get_time_ms())
+        """Return elapsed monotonic time in milliseconds since engine creation. Takes no arguments."""
+        return (time.perf_counter() - self._t0) * 1000.0
 
+    # --- 2D Primitives ---
     def clear(self, r: int, g: int, b: int, a: int = 255) -> None:
-        (self._c.clear if self._c else self._lib.pc_clear)(r, g, b, a)
-
-    def present(self) -> None:
-        (self._c.present if self._c else self._lib.pc_present)()
+        """Clear the screen with RGBA color (0-255). Args: r, g, b, a=255."""
+        self._buf.extend(struct.pack("!B4f", 1, r / 255.0, g / 255.0, b / 255.0, a / 255.0))
 
     def color(self, r: int, g: int, b: int, a: int = 255) -> None:
-        (self._c.color if self._c else self._lib.pc_set_draw_color)(r, g, b, a)
+        """Set the active RGBA draw color (0-255). Args: r, g, b, a=255."""
+        self._cr, self._cg, self._cb, self._ca = r / 255.0, g / 255.0, b / 255.0, a / 255.0
 
     def fill_rect(self, x: float, y: float, w: float, h: float) -> None:
-        (self._c.fill_rect if self._c else self._lib.pc_fill_rect)(x, y, w, h)
+        """Draw a filled rectangle using the current color. Args: x, y, w, h."""
+        self._buf.extend(struct.pack("!B8f", 2, x, y, w, h, self._cr, self._cg, self._cb, self._ca))
 
-    def draw_rect(self, x: float, y: float, w: float, h: float) -> None:
-        (self._c.draw_rect if self._c else self._lib.pc_draw_rect)(x, y, w, h)
-
-    def line(self, x1: float, y1: float, x2: float, y2: float) -> None:
-        (self._c.line if self._c else self._lib.pc_draw_line)(x1, y1, x2, y2)
+    def draw_rect(self, x: float, y: float, w: float, h: float, t: float = 3.0) -> None:
+        """Draw a rectangle outline with stroke thickness t. Args: x, y, w, h, t=3.0."""
+        self.fill_rect(x, y, w, t)
+        self.fill_rect(x, y + h - t, w, t)
+        self.fill_rect(x, y, t, h)
+        self.fill_rect(x + w - t, y, t, h)
 
     def fill_circle(self, cx: float, cy: float, radius: float) -> None:
-        (self._c.fill_circle if self._c else self._lib.pc_fill_circle)(cx, cy, radius)
+        """Draw a filled circle centered at (cx, cy). Args: cx, cy, radius."""
+        self._buf.extend(struct.pack("!B7f", 3, cx, cy, radius, self._cr, self._cg, self._cb, self._ca))
 
-    def load_texture(self, path: str) -> tuple[int, int, int]:
-        if self._c:
-            return self._c.load_texture(path)
-        import ctypes
-        w, h = ctypes.c_int(0), ctypes.c_int(0)
-        tid = self._lib.pc_load_texture(path.encode("utf-8"), ctypes.byref(w), ctypes.byref(h))
-        if tid < 0:
-            raise RuntimeError(f"load_texture failed ({tid}): {self.last_error()}")
-        return tid, w.value, h.value
+    def line(self, x1: float, y1: float, x2: float, y2: float, thickness: float = 3.0) -> None:
+        """Draw a line segment between (x1, y1) and (x2, y2). Args: x1, y1, x2, y2, thickness=3.0."""
+        self._buf.extend(struct.pack("!B9f", 6, x1, y1, x2, y2, thickness, self._cr, self._cg, self._cb, self._ca))
 
-    def draw_texture(self, tid: int, x: float, y: float, w: float = 0, h: float = 0, angle: float = 0, flip_x: bool = False, flip_y: bool = False) -> None:
-        (self._c.draw_texture if self._c else self._lib.pc_draw_texture)(tid, x, y, w, h, angle, int(flip_x), int(flip_y))
+    def fill_triangle(self, x1: float, y1: float, x2: float, y2: float, x3: float, y3: float) -> None:
+        """Draw a filled triangle from three vertices (x1, y1), (x2, y2), (x3, y3)."""
+        self._buf.extend(struct.pack("!B10f", 7, x1, y1, x2, y2, x3, y3, self._cr, self._cg, self._cb, self._ca))
 
-    def load_font(self, path: str, pt_size: int = 28) -> int:
-        if self._c:
-            return self._c.load_font(path, pt_size)
-        fid = self._lib.pc_load_font(path.encode("utf-8"), pt_size)
-        if fid < 0:
-            raise RuntimeError(f"load_font failed ({fid}): {self.last_error()}")
-        return fid
+    def fill_round_rect(self, x: float, y: float, w: float, h: float, radius: float = 16.0) -> None:
+        """Draw a filled rounded rectangle. Args: x, y, w, h, radius=16.0."""
+        self._buf.extend(struct.pack("!B9f", 8, x, y, w, h, radius, self._cr, self._cg, self._cb, self._ca))
 
-    def draw_text(self, fid: int, text: str, x: float, y: float, rgba: tuple[int, int, int, int] = (255, 255, 255, 255)) -> None:
-        r, g, b, a = rgba
-        if self._c:
-            self._c.draw_text(fid, text, x, y, r, g, b, a)
-        else:
-            self._lib.pc_draw_text(fid, text.encode("utf-8"), x, y, r, g, b, a)
+    # --- Textures / Sprites (RGBA) ---
+    def load_texture(self, rgba_bytes: bytes, w: int, h: int) -> int:
+        """Upload raw RGBA pixel bytes to the GPU and return its texture ID (int)."""
+        tid = self._next_tex
+        self._next_tex += 1
+        self._buf.extend(struct.pack("!B3i", 9, tid, int(w), int(h)))
+        self._buf.extend(rgba_bytes)
+        return tid
 
-    def load_sound(self, path: str) -> int:
-        if self._c:
-            return self._c.load_sound(path)
-        sid = self._lib.pc_load_sound(path.encode("utf-8"))
-        if sid < 0:
-            raise RuntimeError(f"load_sound failed ({sid}): {self.last_error()}")
-        return sid
+    def load_image(self, path: str) -> tuple[int, int, int]:
+        """Load an image file (via Pillow) onto the GPU. Returns (tex_id, width, height)."""
+        from PIL import Image
+        im = Image.open(path).convert("RGBA")
+        w, h = im.size
+        tid = self.load_texture(im.tobytes(), w, h)
+        return tid, w, h
 
-    def play_sound(self, sid: int, loops: int = 0) -> None:
-        (self._c.play_sound if self._c else self._lib.pc_play_sound)(sid, loops)
+    def draw_texture(self, tex_id: int, x: float, y: float, w: float, h: float, angle_deg: float = 0.0, alpha: float = 1.0) -> None:
+        """Draw a 2D GPU texture. Args: tex_id, x, y, w, h, angle_deg=0.0, alpha=1.0."""
+        self._buf.extend(struct.pack("!Bi6f", 10, int(tex_id), x, y, w, h, angle_deg, alpha))
+
+    def delete_texture(self, tex_id: int) -> None:
+        """Delete a texture from GPU memory by its tex_id."""
+        self._buf.extend(struct.pack("!Bi", 11, int(tex_id)))
+
+    # --- Text (UTF-8 + Arabic RTL cached on GPU) ---
+    def draw_text(self, text: str, x: float, y: float, size_px: float = 40.0) -> None:
+        """Draw UTF-8 text (Arabic RTL supported) at (x, y). Args: text, x, y, size_px=40.0."""
+        raw = text.encode("utf-8")[:4096]
+        self._buf.extend(struct.pack("!B7fi", 12, x, y, size_px, self._cr, self._cg, self._cb, self._ca, len(raw)))
+        self._buf.extend(raw)
+
+    # --- Real Lit 3D (depth buffer + perspective camera + directional lighting) ---
+    def begin_3d(self, fov_deg: float, cam_x: float, cam_y: float, cam_z: float, tx: float = 0.0, ty: float = 0.0, tz: float = 0.0) -> None:
+        """Enter 3D rendering mode with perspective camera at (cam_x, cam_y, cam_z) looking at (tx, ty, tz)."""
+        self._buf.extend(struct.pack("!B7f", 13, fov_deg, cam_x, cam_y, cam_z, tx, ty, tz))
+
+    def draw_box_3d(
+        self,
+        x: float, y: float, z: float,
+        sx: float = 1.0, sy: float = 1.0, sz: float = 1.0,
+        rx: float = 0.0, ry: float = 0.0, rz: float = 0.0,
+    ) -> None:
+        self._buf.extend(struct.pack("!B13f", 14, x, y, z, sx, sy, sz, rx, ry, rz, self._cr, self._cg, self._cb, self._ca))
+
+    def end_3d(self) -> None:
+        """Exit 3D rendering mode and return to 2D drawing. Takes no arguments."""
+        self._buf.append(15)
+
+    # --- v3.0: Tiled Textures, Distance Fog, VBO Meshes, Orientation ---
+    def load_texture_repeat(self, rgba_bytes: bytes, w: int, h: int) -> int:
+        tid = self._next_tex
+        self._next_tex += 1
+        self._buf.extend(struct.pack("!B3i", 21, tid, int(w), int(h)))
+        self._buf.extend(rgba_bytes)
+        return tid
+
+    def load_image_repeat(self, path: str) -> tuple[int, int, int]:
+        from PIL import Image
+        im = Image.open(path).convert("RGBA")
+        w, h = im.size
+        tid = self.load_texture_repeat(im.tobytes(), w, h)
+        return tid, w, h
+
+    def set_fog(self, r: int, g: int, b: int, start: float, end: float) -> None:
+        """Enable linear distance fog with RGB color (0-255) between start and end distances."""
+        self._buf.extend(struct.pack("!B5f", 16, r / 255.0, g / 255.0, b / 255.0, float(start), float(end)))
+
+    def disable_fog(self) -> None:
+        """Disable 3D atmospheric distance fog. Takes no arguments."""
+        self._buf.extend(struct.pack("!B5f", 16, 0.0, 0.0, 0.0, 0.0, 0.0))
+
+    def upload_mesh(self, flat_floats) -> int:
+        """Upload interleaved [px,py,pz, nx,ny,nz, u,v] vertices as a static GPU VBO."""
+        mid = self._next_mesh
+        self._next_mesh += 1
+        fcount = len(flat_floats)
+        self._buf.extend(struct.pack("!B2i", 17, mid, fcount))
+        self._buf.extend(struct.pack(f"!{fcount}f", *flat_floats))
+        return mid
+
+    def draw_mesh(
+        self,
+        mesh_id: int,
+        tex_id: int = 0,
+        x: float = 0.0, y: float = 0.0, z: float = 0.0,
+        sx: float = 1.0, sy: float = 1.0, sz: float = 1.0,
+        rx: float = 0.0, ry: float = 0.0, rz: float = 0.0,
+    ) -> None:
+        self._buf.extend(
+            struct.pack(
+                "!B2i13f", 18, int(mesh_id), int(tex_id),
+                x, y, z, sx, sy, sz, rx, ry, rz,
+                self._cr, self._cg, self._cb, self._ca,
+            )
+        )
+
+    # --- v4.0: Atmospheric Skybox, PCF Shadows, Normal Mapping, Sun Control ---
+    def set_sun(self, x: float, y: float, z: float) -> None:
+        """Set the 3D directional sun light vector (x, y, z)."""
+        self._buf.extend(struct.pack("!B3f", 26, float(x), float(y), float(z)))
+
+    def draw_sky(self, time_sec: float = 0.0) -> None:
+        """Render the procedural atmospheric skybox with moving clouds. Args: time_sec=0.0."""
+        self._buf.extend(struct.pack("!Bf", 27, float(time_sec)))
+
+    def begin_shadow(self, cx: float, cy: float, cz: float, half_extent: float = 28.0) -> None:
+        """Begin a 1024x1024 PCF shadow depth pass centered at (cx, cy, cz)."""
+        self._buf.extend(struct.pack("!B4f", 28, float(cx), float(cy), float(cz), float(half_extent)))
+
+    def end_shadow(self) -> None:
+        """End the shadow depth pass and restore main framebuffer rendering. Takes no arguments."""
+        self._buf.append(29)
+
+    def draw_mesh_normal(
+        self,
+        mesh_id: int,
+        tex_id: int = 0,
+        normal_tex_id: int = 0,
+        x: float = 0.0, y: float = 0.0, z: float = 0.0,
+        sx: float = 1.0, sy: float = 1.0, sz: float = 1.0,
+        rx: float = 0.0, ry: float = 0.0, rz: float = 0.0,
+    ) -> None:
+        self._buf.extend(
+            struct.pack(
+                "!B3i13f", 30, int(mesh_id), int(tex_id), int(normal_tex_id),
+                x, y, z, sx, sy, sz, rx, ry, rz,
+                self._cr, self._cg, self._cb, self._ca,
+            )
+        )
+
+    def delete_mesh(self, mesh_id: int) -> None:
+        """Delete an uploaded GPU mesh VBO by its mesh_id."""
+        self._buf.extend(struct.pack("!Bi", 19, int(mesh_id)))
+
+    def set_orientation(self, mode: str = "landscape") -> None:
+        """mode: 'auto' | 'portrait' | 'landscape'"""
+        m = {"auto": 0, "portrait": 1, "landscape": 2}.get(mode.lower(), 0)
+        self._buf.extend(struct.pack("!Bi", 20, m))
+
+    def _recv_exact(self, n: int) -> bytes:
+        assert self._sock is not None
+        out = bytearray()
+        while len(out) < n:
+            chunk = self._sock.recv(n - len(out))
+            if not chunk:
+                raise ConnectionError("GPU surface closed")
+            out.extend(chunk)
+        return bytes(out)
+
+    def present(self) -> None:
+        """Flush the current frame commands to the GPU and fetch pending touch events. Takes no arguments."""
+        if self._sock is None:
+            return
+        self._buf.append(4)
+        self._sock.sendall(self._buf)
+        self._buf.clear()
+
+        hdr = self._recv_exact(12)
+        self._w, self._h, count = struct.unpack("!3i", hdr)
+        for _ in range(count):
+            ev_raw = self._recv_exact(16)
+            etype, eid, ex, ey = struct.unpack("!2i2f", ev_raw)
+            self._events.append(Event(etype, eid, ex, ey))
 
     def poll_events(self) -> list[Event]:
-        if self._c:
-            return [Event(*t) for t in self._c.poll_events()]
-        import ctypes
-        events: list[Event] = []
-        cev = self._CEvent()
-        while self._lib.pc_poll_event(ctypes.byref(cev)):
-            events.append(Event(cev.type, cev.id, cev.x, cev.y, cev.dx, cev.dy))
-        return events
+        """Return and clear the list of Event objects collected since the last frame. Takes no arguments."""
+        evs = self._events
+        self._events = []
+        return evs
+
+    # --- Real Android SoundPool Audio (WAV / OGG / MP3) ---
+    def load_sound(self, path: str) -> int:
+        """Load an audio file (WAV/OGG/MP3) via Android SoundPool and return its sound_id (int)."""
+        sid = self._next_sound
+        self._next_sound += 1
+        raw = str(path).encode("utf-8")[:2048]
+        self._buf.extend(struct.pack("!B2i", 22, sid, len(raw)))
+        self._buf.extend(raw)
+        return sid
+
+    def play_sound(self, sound_id: int, volume: float = 1.0, rate: float = 1.0, loop: int = 0) -> None:
+        """Play a loaded sound. Args: sound_id, volume=1.0, rate=1.0, loop=0."""
+        if sound_id <= 0:
+            return
+        self._buf.extend(struct.pack("!Bi2fi", 23, int(sound_id), float(volume), float(rate), int(loop)))
+
+    def stop_sound(self, sound_id: int) -> None:
+        """Stop playback of the specified sound_id."""
+        if sound_id <= 0:
+            return
+        self._buf.extend(struct.pack("!Bi", 24, int(sound_id)))
+
+    def unload_sound(self, sound_id: int) -> None:
+        """Release a loaded sound_id from SoundPool memory."""
+        if sound_id <= 0:
+            return
+        self._buf.extend(struct.pack("!Bi", 25, int(sound_id)))
+
+    def last_error(self) -> str:
+        return ""
 
     def run(
         self,
@@ -203,7 +383,7 @@ class NativeEngine:
         try:
             while running:
                 now = self.time_ms()
-                dt = min((now - last) / 1000.0, 0.1)
+                dt = min((now - last) / 1000.0, 0.05)
                 last = now
                 evs = self.poll_events()
                 for ev in evs:
@@ -212,5 +392,7 @@ class NativeEngine:
                 update(dt, evs)
                 draw(self)
                 self.present()
+        except (ConnectionError, BrokenPipeError, OSError):
+            pass
         finally:
             self.quit()

@@ -1,7 +1,16 @@
-"""PyCompose — Android-only native GPU UI & game engine (SDL2 + GLES)."""
+"""PyCompose — Android/PyStudio native OpenGL ES 2D/3D game and UI engine.
 
-__version__ = "2.0.0-android"
+Modules & exports:
+- ``NativeEngine`` / ``Event``: Direct GPU engine bridge for PyStudio (2D/3D, audio, touch).
+- ``GameApp``, ``Scene``, ``Sprite``, ``Camera``, ``Rect``, ``Vec2``, ``Color``: 2D game helpers.
+- ``UIApp``, ``Column``, ``Row``, ``Card``, ``Label``, ``Button``, ``Slider``, ``ProgressBar``: GPU UI widgets.
+- ``mesh``: Procedural 3D mesh builders (terrain, cylinder, cone, sphere), ``.obj`` loader, and textures.
+- ``audio``: Lightweight procedural WAV sound-effect generators.
+"""
 
+__version__ = "0.4.0a1"
+
+from . import audio, mesh
 from .native import Event, NativeEngine
 from .game import Camera, Color, GameApp, Rect, Scene, Sprite, Vec2
 from .ui import Button, Card, Column, Label, ProgressBar, Row, Slider, UIApp, Widget
@@ -26,4 +35,6 @@ __all__ = [
     "ProgressBar",
     "Slider",
     "UIApp",
+    "audio",
+    "mesh",
 ]

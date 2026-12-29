@@ -1,3 +1,5 @@
+"""2D game primitives: Color, Vec2, Rect, Camera, Sprite, Scene, and GameApp."""
+
 from __future__ import annotations
 
 import math
@@ -116,7 +118,7 @@ class Sprite:
         scale: float = 1.0,
     ) -> None:
         self.engine = engine
-        self.tex_id, tw, th = engine.load_texture(image_path)
+        self.tex_id, tw, th = engine.load_image(image_path)
         self.x = x
         self.y = y
         self.w = tw * scale
@@ -139,7 +141,7 @@ class Sprite:
         sx, sy = camera.world_to_screen(self.x, self.y) if camera else (self.x, self.y)
         self.engine.draw_texture(
             self.tex_id, sx, sy, self.w, self.h,
-            angle=self.angle, flip_x=self.flip_x, flip_y=self.flip_y
+            angle_deg=self.angle
         )
 
 
