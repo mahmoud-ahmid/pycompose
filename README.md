@@ -1,45 +1,69 @@
-# PyCompose (v0.4.0-alpha)
+# PyCompose (`0.4.0a2` — Alpha)
 
-Android / PyStudio native GPU game and UI engine (**OpenGL ES 2.0 + ANativeWindow + SoundPool**) for Python.
+> **Important Scope & Server Disclosure:** The Android native GPU rendering server (`ANativeWindow` / GLSL) lives **outside this repository** inside the PyStudio Android app. This package is the Python client library, 2D/3D helpers, and pluggable runtime backend layer. It is **not yet published on PyPI** — install from a local checkout below.
 
-> **Status:** Experimental Alpha (`0.4.0a1`) targeting **PyStudio** on Android (`arm64-v8a`). Earlier experiments (Rust/WGPU/HTTP) have been moved to `legacy/`.
+## Local Installation (Not Yet on PyPI)
 
-## What Works Today
-- **Direct GPU Engine (`NativeEngine`):** 2D/3D rendering, 1024x1024 PCF shadow mapping, procedural skybox, normal mapping, UTF-8 / Arabic RTL text, SoundPool audio, and multi-touch input.
-- **Game Helpers (`pycompose.game`):** `GameApp`, `Scene`, `Sprite`, `Camera`, `Rect`, `Vec2`, `Color`.
-- **UI Widgets (`pycompose.ui`):** `UIApp`, `Column`, `Row`, `Card`, `Label`, `Button`, `Slider`, `ProgressBar`.
-- **3D Meshes & Textures (`pycompose.mesh`):** Smooth terrain, cylinder, cone, sphere/rock, `.obj` loader, procedural noise textures, and tangent-space normal maps.
-- **Procedural Audio (`pycompose.audio`):** Zero-asset WAV generators (`make_gunshot_wav`, `make_hit_wav`, `make_jump_wav`, `make_reload_wav`).
-- **Editor Autocomplete:** Public methods include type annotations and concise English docstrings (parameters, behavior, and return values) for IDE tooltips in PyStudio and VS Code.
+```bash
+# Core library (PyStudio socket client, Tkinter 2D desktop, headless CI)
+pip install -e .
 
-## Quick Start (inside PyStudio)
-
-```python
-from pycompose import Color, Event, GameApp, Scene
-
-class Demo(Scene):
-    def on_enter(self, app):
-        w, h = app.size()
-        self.x, self.y = w * 0.5, h * 0.5
-
-    def on_event(self, app, ev):
-        if ev.type == Event.TOUCH_DOWN:
-            self.x, self.y = ev.x, ev.y
-
-    def draw(self, app, eng):
-        eng.clear(*Color.DARK_BG)
-        eng.color(*Color.CYAN)
-        eng.fill_circle(self.x, self.y, 44.0)
-
-GameApp("PyCompose Demo").run(scene=Demo())
+# Optional desktop OpenGL 2.1 backend (glfw + PyOpenGL)
+pip install -e ".[desktop]"
 ```
 
-## Running Tests
+## Quick Start
+
+For a **2D app with text** on desktop IDEs (VS Code, Linux, Windows, macOS), select `desktop_tk` explicitly because `desktop_gl` does not yet implement bitmap text rendering (it emits a `RuntimeWarning`):
+
+```python
+from pycompose import create_engine, Event
+
+# On Android inside PyStudio, omit the argument to auto-select 'pystudio'.
+# On desktop, pass 'desktop_tk' for 2D text support or 'headless' for CI.
+eng = create_engine("desktop_tk")
+
+def update(dt, events):
+    for ev in events:
+        if ev.type == Event.QUIT:
+            eng.quit()
+
+def draw(engine):
+    engine.clear(11, 17, 32, 255)
+    engine.color(56, 189, 248, 255)
+    engine.fill_round_rect(40, 80, 260, 72, 20)
+    engine.color(242, 246, 252, 255)
+    engine.draw_text("Hello PyCompose!", 72, 102, 24)
+
+eng.run(update=update, draw=draw, title="PyCompose Demo", fullscreen=False)
+```
+
+> **Colors:** All 2D/3D drawing methods take **integer RGBA `(0..255)`**.
+
+## Existing Runtime Backends (`pycompose/backends/`)
+
+Only the modules listed below exist in this repository:
+
+| File | Backend Name | Purpose | 2D | Text | 3D |
+| :--- | :--- | :--- | :---: | :---: | :---: |
+| `base.py` | — | `RenderBackend` protocol & `BackendInfo` | — | — | — |
+| `pystudio.py` | `pystudio` | Android GPU socket client (requires live PyStudio info file) | Yes | Yes | Yes |
+| `desktop_gl.py` | `desktop_gl` | Optional GLFW + OpenGL 2.1 compatibility window | Yes | Warning only | Meshes/Boxes/Fog |
+| `desktop_tk.py` | `desktop_tk` | Built-in Tkinter 2D preview | Yes | Yes | No |
+| `registry.py` | `headless` | `create_engine()`, `detect_runtime_backend()`, `available_backends()`, `NullHeadlessEngine` | Yes | No-op | No-op |
+| `__init__.py` | — | Package exports | — | — | — |
+
+## Protocol Safety Notes (`pycompose/native.py`)
+
+Wired and unit-tested on the client side:
+- Socket timeout after connect: `s.settimeout(DEFAULT_SOCKET_TIMEOUT)` (`5.0s`, replacing `settimeout(None)`).
+- Event count bounds check in `present()`: rejects `count < 0` or `count > MAX_PRESENT_EVENTS` (`10,000`) with `ValueError`.
+- Boundary-safe UTF-8 truncation (`safe_utf8_bytes`) used in both `draw_text` (4096 bytes) and `load_sound` (2048 bytes).
+- **Not yet implemented:** version handshake and session token authentication (requires matching changes in the external PyStudio Android server).
+
+## Build Wheel & Run Tests
 
 ```bash
 python3 -m unittest discover -s tests -v
+python3 -m pip wheel --no-deps --no-build-isolation -w dist .
 ```
-
-## License
-
-[MIT](LICENSE)

@@ -47,4 +47,4 @@ class BounceDemo(Scene):
 
 
 if __name__ == "__main__":
-    GameApp("PyCompose 2.0 Bounce").run(scene=BounceDemo())
+    GameApp("PyCompose 0.4.0a1 Bounce").run(scene=BounceDemo())

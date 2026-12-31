@@ -1,21 +1,26 @@
-name: Build PyCompose Android Native (16KB Aligned)
+name: Build libpycompose_gpu.so (Android arm64-v8a, 16KB)
 
 on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "native/**"
+      - ".github/workflows/build_android_native.yml"
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - "native/**"
+      - ".github/workflows/build_android_native.yml"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-arm64:
+  build-gpu:
     runs-on: ubuntu-latest
     env:
       ANDROID_API: "26"
-      SDL2_VER: "2.30.10"
-      SDL2_IMAGE_VER: "2.8.4"
-      SDL2_TTF_VER: "2.24.0"
-      SDL2_MIXER_VER: "2.8.0"
-      PY_VER: "3.14.0"
     steps:
       - uses: actions/checkout@v4
 
@@ -25,116 +30,22 @@ jobs:
         with:
           ndk-version: r27c
 
-      - name: Build SDL2 + extensions + libpycompose_native.so + libpy_pycompose.so (16KB)
+      - name: Configure and build libpycompose_gpu.so (GLESv2, 16KB aligned)
         run: |
           set -euo pipefail
           NDK="${{ steps.ndk.outputs.ndk-path }}"
           TC="$NDK/build/cmake/android.toolchain.cmake"
-          OUT="$PWD/out/arm64-v8a"
-          PREFIX="$PWD/install"
-          mkdir -p "$OUT" "$PREFIX" work
-
-          COMMON=(
-            -DCMAKE_TOOLCHAIN_FILE="$TC"
-            -DANDROID_ABI=arm64-v8a
-            -DANDROID_PLATFORM=android-${ANDROID_API}
+          cmake -S native -B build-arm64 \
+            -DCMAKE_TOOLCHAIN_FILE="$TC" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM="android-${ANDROID_API}" \
             -DCMAKE_BUILD_TYPE=Release
-            -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
-            -DCMAKE_MODULE_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
-            -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-          )
+          cmake --build build-arm64 -j"$(nproc)"
+          ls -lh build-arm64/libpycompose_gpu.so
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -l build-arm64/libpycompose_gpu.so | grep -A1 "LOAD" | head -n 6
 
-          # SDL2
-          curl -sL "https://github.com/libsdl-org/SDL/releases/download/release-${SDL2_VER}/SDL2-${SDL2_VER}.tar.gz" | tar -xz -C work
-          cmake -S "work/SDL2-${SDL2_VER}" -B work/build-sdl2 "${COMMON[@]}" \
-            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST=OFF \
-            -DCMAKE_INSTALL_PREFIX="$PREFIX"
-          cmake --build work/build-sdl2 -j"$(nproc)"
-          cmake --install work/build-sdl2
-
-          # SDL2_image
-          curl -sL "https://github.com/libsdl-org/SDL_image/releases/download/release-${SDL2_IMAGE_VER}/SDL2_image-${SDL2_IMAGE_VER}.tar.gz" | tar -xz -C work
-          cmake -S "work/SDL2_image-${SDL2_IMAGE_VER}" -B work/build-img "${COMMON[@]}" \
-            -DBUILD_SHARED_LIBS=ON -DSDL2IMAGE_SAMPLES=OFF -DSDL2IMAGE_VENDORED=ON \
-            -DSDL2_DIR="$PREFIX/lib/cmake/SDL2" \
-            -DSDL2_INCLUDE_DIR="$PREFIX/include/SDL2" \
-            -DSDL2_LIBRARY="$PREFIX/lib/libSDL2.so" \
-            -DCMAKE_INSTALL_PREFIX="$PREFIX"
-          cmake --build work/build-img -j"$(nproc)"
-          cmake --install work/build-img
-
-          # SDL2_ttf
-          curl -sL "https://github.com/libsdl-org/SDL_ttf/releases/download/release-${SDL2_TTF_VER}/SDL2_ttf-${SDL2_TTF_VER}.tar.gz" | tar -xz -C work
-          cmake -S "work/SDL2_ttf-${SDL2_TTF_VER}" -B work/build-ttf "${COMMON[@]}" \
-            -DBUILD_SHARED_LIBS=ON -DSDL2TTF_SAMPLES=OFF -DSDL2TTF_VENDORED=ON \
-            -DSDL2_DIR="$PREFIX/lib/cmake/SDL2" \
-            -DSDL2_INCLUDE_DIR="$PREFIX/include/SDL2" \
-            -DSDL2_LIBRARY="$PREFIX/lib/libSDL2.so" \
-            -DCMAKE_INSTALL_PREFIX="$PREFIX"
-          cmake --build work/build-ttf -j"$(nproc)"
-          cmake --install work/build-ttf
-
-          # SDL2_mixer (built-in STB/DRMP3 decoders)
-          curl -sL "https://github.com/libsdl-org/SDL_mixer/releases/download/release-${SDL2_MIXER_VER}/SDL2_mixer-${SDL2_MIXER_VER}.tar.gz" | tar -xz -C work
-          cmake -S "work/SDL2_mixer-${SDL2_MIXER_VER}" -B work/build-mix "${COMMON[@]}" \
-            -DBUILD_SHARED_LIBS=ON -DSDL2MIXER_SAMPLES=OFF -DSDL2MIXER_VENDORED=OFF \
-            -DSDL2MIXER_OPUS=OFF -DSDL2MIXER_FLAC=OFF -DSDL2MIXER_MOD=OFF \
-            -DSDL2MIXER_MIDI=OFF -DSDL2MIXER_WAVPACK=OFF -DSDL2MIXER_GME=OFF \
-            -DSDL2MIXER_VORBIS=STB -DSDL2MIXER_MP3=DRMP3 \
-            -DSDL2_DIR="$PREFIX/lib/cmake/SDL2" \
-            -DSDL2_INCLUDE_DIR="$PREFIX/include/SDL2" \
-            -DSDL2_LIBRARY="$PREFIX/lib/libSDL2.so" \
-            -DCMAKE_INSTALL_PREFIX="$PREFIX"
-          cmake --build work/build-mix -j"$(nproc)"
-          cmake --install work/build-mix
-
-          # libpycompose_native.so
-          cmake -S native -B work/build-pc "${COMMON[@]}" \
-            -DSDL2_PREBUILT_DIR="$PREFIX/lib" \
-            -DSDL2_INCLUDE_DIR="$PREFIX/include/SDL2"
-          cmake --build work/build-pc -j"$(nproc)"
-
-          # libpy_pycompose.so (CPython 3.14t free-threaded C-API extension, zero ctypes)
-          curl -sL "https://www.python.org/ftp/python/${PY_VER}/Python-${PY_VER}.tar.xz" | tar -xJ -C work
-          PY_SRC="$PWD/work/Python-${PY_VER}"
-          (
-            cd "$PY_SRC"
-            ./configure --disable-gil --disable-test-modules >/dev/null
-          )
-          CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${ANDROID_API}-clang"
-          "$CLANG" -shared -fPIC -O2 -DPy_GIL_DISABLED=1 \
-            -I"$PY_SRC/Include" -I"$PY_SRC" -I"$PWD/native/include" \
-            "$PWD/native/src/pycompose_pyext.c" \
-            -L"$PWD/work/build-pc" -lpycompose_native \
-            -Wl,-z,max-page-size=16384 \
-            -Wl,-soname,libpy_pycompose.so \
-            -Wl,--unresolved-symbols=ignore-all -Wl,--allow-shlib-undefined \
-            -o "$OUT/libpy_pycompose.so"
-
-          sudo apt-get update -qq && sudo apt-get install -y -qq patchelf >/dev/null
-          patchelf --add-needed libpython3.14t.so "$OUT/libpy_pycompose.so"
-
-          cp -f "$PREFIX/lib/libSDL2.so" "$PREFIX/lib/libSDL2_image.so" \
-                "$PREFIX/lib/libSDL2_ttf.so" "$PREFIX/lib/libSDL2_mixer.so" \
-                work/build-pc/libpycompose_native.so \
-                work/build-pc/libpycompose_gpu.so "$OUT/"
-
-          READELF="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          for so in "$OUT"/*.so; do
-            echo "=== $(basename "$so") ==="
-            "$READELF" -l "$so" | grep -A1 "LOAD" | head -n 6
-          done
-
-          tar -czf pycompose-android-arm64-16kb.tar.gz -C out arm64-v8a
-
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="android-arm64-16kb"
-          gh release delete "$TAG" --repo "${{ github.repository }}" --yes 2>/dev/null || true
-          gh release create "$TAG" pycompose-android-arm64-16kb.tar.gz \
-            --repo "${{ github.repository }}" \
-            --title "PyCompose Android arm64-v8a (16KB aligned + CPython 3.14t)" \
-            --notes "Built with NDK r27c, API 26+, 16KB page-aligned, includes libpy_pycompose.so (zero ctypes)"
+      - name: Upload libpycompose_gpu.so artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libpycompose_gpu-arm64-v8a
+          path: build-arm64/libpycompose_gpu.so

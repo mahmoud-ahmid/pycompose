@@ -9,6 +9,20 @@ from pathlib import Path
 from typing import Callable, Optional
 
 
+
+PROTOCOL_VERSION = 1
+MAX_PRESENT_EVENTS = 10_000
+DEFAULT_SOCKET_TIMEOUT = 5.0
+
+
+def safe_utf8_bytes(text: str, max_bytes: int = 1024) -> bytes:
+    """Encode text as UTF-8 and truncate safely on a character boundary."""
+    raw = str(text).encode("utf-8")
+    if len(raw) <= max_bytes:
+        return raw
+    return raw[:max_bytes].decode("utf-8", errors="ignore").encode("utf-8")
+
+
 @dataclass(frozen=True)
 class Event:
     type: int
@@ -91,7 +105,7 @@ class NativeEngine:
                         s.settimeout(0.5)
                         s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                         s.connect((addr, port))
-                        s.settimeout(None)
+                        s.settimeout(DEFAULT_SOCKET_TIMEOUT)
                         sock = s
                         break
                     except OSError as e:
@@ -196,7 +210,7 @@ class NativeEngine:
     # --- Text (UTF-8 + Arabic RTL cached on GPU) ---
     def draw_text(self, text: str, x: float, y: float, size_px: float = 40.0) -> None:
         """Draw UTF-8 text (Arabic RTL supported) at (x, y). Args: text, x, y, size_px=40.0."""
-        raw = text.encode("utf-8")[:4096]
+        raw = safe_utf8_bytes(text, 4096)
         self._buf.extend(struct.pack("!B7fi", 12, x, y, size_px, self._cr, self._cg, self._cb, self._ca, len(raw)))
         self._buf.extend(raw)
 
@@ -328,6 +342,8 @@ class NativeEngine:
 
         hdr = self._recv_exact(12)
         self._w, self._h, count = struct.unpack("!3i", hdr)
+        if not (0 <= count <= MAX_PRESENT_EVENTS):
+            raise ValueError(f"Invalid event count from GPU server: {count}")
         for _ in range(count):
             ev_raw = self._recv_exact(16)
             etype, eid, ex, ey = struct.unpack("!2i2f", ev_raw)
@@ -344,7 +360,7 @@ class NativeEngine:
         """Load an audio file (WAV/OGG/MP3) via Android SoundPool and return its sound_id (int)."""
         sid = self._next_sound
         self._next_sound += 1
-        raw = str(path).encode("utf-8")[:2048]
+        raw = safe_utf8_bytes(str(path), 2048)
         self._buf.extend(struct.pack("!B2i", 22, sid, len(raw)))
         self._buf.extend(raw)
         return sid

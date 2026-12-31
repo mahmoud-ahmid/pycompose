@@ -1,4 +1,13 @@
-#include "pycompose_native.h"
+#include <stdint.h>
+
+typedef struct {
+    int32_t type;
+    int32_t id;
+    float x;
+    float y;
+    float dx;
+    float dy;
+} pc_event_t;
 
 #ifdef __ANDROID__
 #include <jni.h>

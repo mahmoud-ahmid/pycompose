@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pycompose-ui"
-version = "0.4.0a1"
-description = "Android/PyStudio native OpenGL ES 2D/3D game and UI engine for Python"
+version = "0.4.0a2"
+description = "Lightweight 2D/3D GPU UI & game toolkit for PyStudio (Android) and desktop Python (Tkinter/OpenGL)."
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
@@ -14,7 +14,11 @@ authors = [
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
+    "Operating System :: OS Independent",
     "Operating System :: Android",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
     "Programming Language :: Python :: 3",
     "Topic :: Games/Entertainment",
     "Topic :: Software Development :: User Interfaces",
@@ -27,3 +31,5 @@ Repository = "https://github.com/mahmoud-ahmid/pycompose"
 [tool.setuptools.packages.find]
 include = ["pycompose*"]
 exclude = ["legacy*", "tests*"]
+[project.optional-dependencies]
+desktop = ["glfw>=2.7", "PyOpenGL>=3.1"]

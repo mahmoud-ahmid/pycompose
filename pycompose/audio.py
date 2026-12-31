@@ -24,6 +24,7 @@ def _write_wav(path: Path, samples: list[float], sample_rate: int = 22050) -> st
 
 
 def make_gunshot_wav(path: str | Path) -> str:
+    """Generate a short gunshot WAV sound effect at path and return its string path."""
     sr = 22050
     n = int(sr * 0.14)
     rng = random.Random(1)
@@ -38,6 +39,7 @@ def make_gunshot_wav(path: str | Path) -> str:
 
 
 def make_hit_wav(path: str | Path) -> str:
+    """Generate a short hit-marker WAV sound effect at path and return its string path."""
     sr = 22050
     n = int(sr * 0.09)
     samples = [
@@ -48,6 +50,7 @@ def make_hit_wav(path: str | Path) -> str:
 
 
 def make_jump_wav(path: str | Path) -> str:
+    """Generate a short jump WAV sound effect at path and return its string path."""
     sr = 22050
     n = int(sr * 0.12)
     samples = []
@@ -60,6 +63,7 @@ def make_jump_wav(path: str | Path) -> str:
 
 
 def make_reload_wav(path: str | Path) -> str:
+    """Generate a short reload click WAV sound effect at path and return its string path."""
     sr = 22050
     n = int(sr * 0.16)
     samples = []

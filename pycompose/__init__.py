@@ -8,7 +8,7 @@ Modules & exports:
 - ``audio``: Lightweight procedural WAV sound-effect generators.
 """
 
-__version__ = "0.4.0a1"
+__version__ = "0.4.0a2"
 
 from . import audio, mesh
 from .native import Event, NativeEngine
@@ -16,6 +16,9 @@ from .game import Camera, Color, GameApp, Rect, Scene, Sprite, Vec2
 from .ui import Button, Card, Column, Label, ProgressBar, Row, Slider, UIApp, Widget
 
 __all__ = [
+    "detect_runtime_backend",
+    "create_engine",
+    "available_backends",
     "__version__",
     "NativeEngine",
     "Event",
@@ -38,3 +41,10 @@ __all__ = [
     "audio",
     "mesh",
 ]
+
+# Standalone multi-IDE backend factory
+from .backends.registry import (  # noqa: E402,F401
+    available_backends,
+    create_engine,
+    detect_runtime_backend,
+)

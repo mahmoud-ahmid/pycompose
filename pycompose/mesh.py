@@ -51,6 +51,7 @@ def build_terrain_mesh(
 
 
 def build_cylinder_mesh(segs: int = 12, radius_bottom: float = 0.5, radius_top: float = 0.42, height: float = 1.0) -> array:
+    """Build an interleaved [px,py,pz, nx,ny,nz, u,v] cylinder mesh."""
     buf = array("f")
     for i in range(segs):
         a0 = (i / segs) * math.tau
@@ -69,6 +70,7 @@ def build_cylinder_mesh(segs: int = 12, radius_bottom: float = 0.5, radius_top: 
 
 
 def build_cone_mesh(segs: int = 12, radius: float = 1.0, height: float = 2.0) -> array:
+    """Build an interleaved [px,py,pz, nx,ny,nz, u,v] cone mesh."""
     buf = array("f")
     slope = radius / max(0.01, height)
     for i in range(segs):

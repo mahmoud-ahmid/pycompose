@@ -26,6 +26,7 @@ class Color:
 
     @staticmethod
     def hex(code: str, alpha: int = 255) -> RGBA:
+        """Convert a hex color string (e.g. '#38BDF8') to an (r, g, b, a) tuple."""
         c = code.lstrip("#")
         return (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16), alpha)
 
@@ -45,9 +46,11 @@ class Vec2:
         return Vec2(self.x * scalar, self.y * scalar)
 
     def length(self) -> float:
+        """Return the Euclidean length of this vector."""
         return math.hypot(self.x, self.y)
 
     def normalized(self) -> "Vec2":
+        """Return a unit-length copy of this vector, or Vec2(0, 0) if near zero."""
         n = self.length()
         return Vec2(self.x / n, self.y / n) if n > 1e-6 else Vec2(0.0, 0.0)
 
@@ -80,9 +83,11 @@ class Rect:
         return Vec2(self.x + self.w * 0.5, self.y + self.h * 0.5)
 
     def contains(self, px: float, py: float) -> bool:
+        """Return True if point (px, py) lies inside this rectangle."""
         return self.x <= px <= self.x + self.w and self.y <= py <= self.y + self.h
 
     def collide(self, other: "Rect") -> bool:
+        """Return True if this rectangle overlaps with other."""
         return (
             self.x < other.x + other.w
             and self.x + self.w > other.x
@@ -99,12 +104,14 @@ class Camera:
         self._shake_mag = 0.0
 
     def follow(self, target_x: float, target_y: float, view_w: float, view_h: float, smooth: float = 0.12) -> None:
+        """Smoothly move the camera toward centering (target_x, target_y) inside (view_w, view_h)."""
         tx = target_x - view_w * 0.5
         ty = target_y - view_h * 0.5
         self.x += (tx - self.x) * smooth
         self.y += (ty - self.y) * smooth
 
     def world_to_screen(self, wx: float, wy: float) -> tuple[float, float]:
+        """Convert world coordinates (wx, wy) to screen coordinates."""
         return wx - self.x, wy - self.y
 
 
@@ -134,10 +141,12 @@ class Sprite:
         return Rect(self.x, self.y, self.w, self.h)
 
     def update(self, dt: float) -> None:
+        """Integrate sprite velocity over delta time dt (seconds)."""
         self.x += self.vx * dt
         self.y += self.vy * dt
 
     def draw(self, camera: Optional[Camera] = None) -> None:
+        """Draw this sprite on the GPU using an optional Camera offset."""
         sx, sy = camera.world_to_screen(self.x, self.y) if camera else (self.x, self.y)
         self.engine.draw_texture(
             self.tex_id, sx, sy, self.w, self.h,
@@ -164,10 +173,12 @@ class GameApp:
         self.fps = 0.0
 
     def set_scene(self, scene: Scene) -> None:
+        """Switch the active Scene and invoke its on_enter hook."""
         self.scene = scene
         scene.on_enter(self)
 
     def size(self) -> tuple[int, int]:
+        """Return current screen size as (width, height)."""
         return self.engine.size()
 
     def run(

@@ -25,12 +25,15 @@ class Widget:
         self.bounds = Rect(0.0, 0.0, 0.0, 0.0)
 
     def layout(self, rect: Rect) -> None:
+        """Assign this widget's bounding rectangle (x, y, w, h)."""
         self.bounds = rect
 
     def handle_event(self, ev: Event) -> bool:
+        """Handle a touch/system Event. Return True if consumed."""
         return False
 
     def draw(self, eng: NativeEngine, font_id: Optional[int]) -> None:
+        """Draw this widget onto eng using font_id as pixel text size."""
         if self.bg:
             eng.color(*self.bg)
             eng.fill_rect(self.bounds.x, self.bounds.y, self.bounds.w, self.bounds.h)

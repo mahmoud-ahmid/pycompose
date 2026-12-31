@@ -11,7 +11,7 @@ from pycompose import (
 
 class TestPyComposeCore(unittest.TestCase):
     def test_version_and_exports(self):
-        self.assertEqual(pycompose.__version__, "0.4.0a1")
+        self.assertEqual(pycompose.__version__, "0.4.0a2")
         self.assertTrue(hasattr(pycompose, "audio"))
         self.assertTrue(hasattr(pycompose, "mesh"))
 
@@ -87,6 +87,133 @@ class TestPyComposeCore(unittest.TestCase):
             res = audio.make_gunshot_wav(out)
             self.assertTrue(Path(res).is_file())
             self.assertGreater(Path(res).stat().st_size, 1000)
+
+
+    def test_socket_protocol_field_by_field(self):
+        import struct
+
+        class FakeSocket:
+            def __init__(self, reply: bytes):
+                self.sent = bytearray()
+                self._reply = reply
+                self._pos = 0
+
+            def sendall(self, data: bytes):
+                self.sent.extend(data)
+
+            def recv(self, n: int) -> bytes:
+                chunk = self._reply[self._pos:self._pos + n]
+                self._pos += len(chunk)
+                return chunk
+
+            def close(self):
+                pass
+
+        def decode_stream(buf: bytes):
+            pos = 0
+            cmds = []
+            while pos < len(buf):
+                op = buf[pos]
+                pos += 1
+                if op == 1:
+                    vals = struct.unpack_from("!4f", buf, pos); pos += 16
+                    cmds.append((op, vals))
+                elif op == 2:
+                    vals = struct.unpack_from("!8f", buf, pos); pos += 32
+                    cmds.append((op, vals))
+                elif op == 3:
+                    vals = struct.unpack_from("!7f", buf, pos); pos += 28
+                    cmds.append((op, vals))
+                elif op == 4:
+                    cmds.append((op, ()))
+                elif op == 12:
+                    x, y, sz, r, g, b, a, n = struct.unpack_from("!7fi", buf, pos); pos += 32
+                    text = buf[pos:pos + n].decode("utf-8"); pos += n
+                    cmds.append((op, (x, y, sz, r, g, b, a, text)))
+                elif op == 13:
+                    vals = struct.unpack_from("!7f", buf, pos); pos += 28
+                    cmds.append((op, vals))
+                elif op == 14:
+                    vals = struct.unpack_from("!13f", buf, pos); pos += 52
+                    cmds.append((op, vals))
+                elif op == 15:
+                    cmds.append((op, ()))
+                elif op == 22:
+                    sid, n = struct.unpack_from("!2i", buf, pos); pos += 8
+                    path = buf[pos:pos + n].decode("utf-8"); pos += n
+                    cmds.append((op, (sid, path)))
+                elif op == 23:
+                    vals = struct.unpack_from("!i2fi", buf, pos); pos += 16
+                    cmds.append((op, vals))
+                elif op == 28:
+                    vals = struct.unpack_from("!4f", buf, pos); pos += 16
+                    cmds.append((op, vals))
+                elif op == 29:
+                    cmds.append((op, ()))
+                else:
+                    raise AssertionError(f"Unexpected opcode {op} at byte {pos - 1}")
+            return cmds
+
+        reply = struct.pack(
+            "!3i2i2f2i2f",
+            1080, 2179, 2,
+            Event.TOUCH_DOWN, 3, 120.5, 240.25,
+            Event.TOUCH_MOVE, 3, 150.0, 260.75,
+        )
+        fake = FakeSocket(reply)
+
+        eng = NativeEngine()
+        eng._sock = fake
+        eng.clear(0, 51, 255, 128)
+        eng.color(255, 102, 0, 255)
+        eng.fill_rect(12.5, 34.25, 120.0, 80.5)
+        eng.fill_circle(50.0, 75.0, 22.5)
+        eng.draw_text("Hello", 10.0, 20.0, 32.0)
+        eng.begin_3d(60.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
+        eng.draw_box_3d(7.0, 8.0, 9.0, 1.5, 2.5, 3.5, 10.0, 20.0, 30.0)
+        eng.end_3d()
+        eng.begin_shadow(1.0, 2.0, 3.0, 24.0)
+        eng.end_shadow()
+        sid = eng.load_sound("/sdcard/sfx.wav")
+        eng.play_sound(sid, volume=0.75, rate=1.25, loop=2)
+        eng.present()
+
+        cmds = decode_stream(bytes(fake.sent))
+        self.assertEqual([c[0] for c in cmds], [1, 2, 3, 12, 13, 14, 15, 28, 29, 22, 23, 4])
+
+        # Verify exact field order and values (swapping x/y fails this!)
+        cr, cg, cb, ca = cmds[0][1]
+        self.assertAlmostEqual(cr, 0.0)
+        self.assertAlmostEqual(cg, 51 / 255.0, places=5)
+        self.assertAlmostEqual(cb, 1.0)
+        self.assertAlmostEqual(ca, 128 / 255.0, places=5)
+
+        fx, fy, fw, fh, fr, fg, fb, fa = cmds[1][1]
+        self.assertEqual((fx, fy, fw, fh), (12.5, 34.25, 120.0, 80.5))
+        self.assertAlmostEqual(fr, 1.0)
+        self.assertAlmostEqual(fg, 102 / 255.0, places=5)
+        self.assertAlmostEqual(fb, 0.0)
+        self.assertAlmostEqual(fa, 1.0)
+
+        cx, cy, rad = cmds[2][1][:3]
+        self.assertEqual((cx, cy, rad), (50.0, 75.0, 22.5))
+
+        tx, ty, tsz = cmds[3][1][:3]
+        tstr = cmds[3][1][7]
+        self.assertEqual((tx, ty, tsz, tstr), (10.0, 20.0, 32.0, "Hello"))
+
+        self.assertEqual(cmds[4][1], (60.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0))
+        self.assertEqual(cmds[5][1][:9], (7.0, 8.0, 9.0, 1.5, 2.5, 3.5, 10.0, 20.0, 30.0))
+        self.assertEqual(cmds[7][1], (1.0, 2.0, 3.0, 24.0))
+        self.assertEqual(cmds[9][1], (sid, "/sdcard/sfx.wav"))
+        self.assertEqual(cmds[10][1], (sid, 0.75, 1.25, 2))
+
+        self.assertEqual(eng.size(), (1080, 2179))
+        evs = eng.poll_events()
+        self.assertEqual(len(evs), 2)
+        self.assertEqual(evs[0], Event(Event.TOUCH_DOWN, 3, 120.5, 240.25))
+        self.assertEqual(evs[1], Event(Event.TOUCH_MOVE, 3, 150.0, 260.75))
+        self.assertEqual(eng.poll_events(), [])
 
 
 if __name__ == "__main__":
