@@ -393,14 +393,14 @@ class DesktopGLEngine:
     def load_texture(self, rgba_bytes: bytes, w: int, h: int) -> int:
         return 0
 
-    def load_image(self, path: str) -> int:
-        return 0
+    def load_image(self, path: str) -> tuple[int, int, int]:
+        return (0, 0, 0)
 
     def load_texture_repeat(self, rgba_bytes: bytes, w: int, h: int) -> int:
         return 0
 
-    def load_image_repeat(self, path: str) -> int:
-        return 0
+    def load_image_repeat(self, path: str) -> tuple[int, int, int]:
+        return (0, 0, 0)
 
     def draw_texture(
         self, tex_id: int, x: float, y: float, w: float, h: float,

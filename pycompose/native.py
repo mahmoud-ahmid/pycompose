@@ -185,9 +185,15 @@ class NativeEngine:
     # --- Textures / Sprites (RGBA) ---
     def load_texture(self, rgba_bytes: bytes, w: int, h: int) -> int:
         """Upload raw RGBA pixel bytes to the GPU and return its texture ID (int)."""
+        iw, ih = int(w), int(h)
+        if iw <= 0 or ih <= 0:
+            raise ValueError(f"Texture dimensions must be positive, got {iw}x{ih}")
+        expected = iw * ih * 4
+        if len(rgba_bytes) != expected:
+            raise ValueError(f"RGBA buffer mismatch: got {len(rgba_bytes)} bytes, expected {expected} ({iw}x{ih}x4)")
         tid = self._next_tex
         self._next_tex += 1
-        self._buf.extend(struct.pack("!B3i", 9, tid, int(w), int(h)))
+        self._buf.extend(struct.pack("!B3i", 9, tid, iw, ih))
         self._buf.extend(rgba_bytes)
         return tid
 
@@ -233,9 +239,15 @@ class NativeEngine:
 
     # --- v3.0: Tiled Textures, Distance Fog, VBO Meshes, Orientation ---
     def load_texture_repeat(self, rgba_bytes: bytes, w: int, h: int) -> int:
+        iw, ih = int(w), int(h)
+        if iw <= 0 or ih <= 0:
+            raise ValueError(f"Texture dimensions must be positive, got {iw}x{ih}")
+        expected = iw * ih * 4
+        if len(rgba_bytes) != expected:
+            raise ValueError(f"RGBA buffer mismatch: got {len(rgba_bytes)} bytes, expected {expected} ({iw}x{ih}x4)")
         tid = self._next_tex
         self._next_tex += 1
-        self._buf.extend(struct.pack("!B3i", 21, tid, int(w), int(h)))
+        self._buf.extend(struct.pack("!B3i", 21, tid, iw, ih))
         self._buf.extend(rgba_bytes)
         return tid
 
@@ -317,7 +329,9 @@ class NativeEngine:
         """Delete an uploaded GPU mesh VBO by its mesh_id."""
         self._buf.extend(struct.pack("!Bi", 19, int(mesh_id)))
 
-    def set_orientation(self, mode: str = "landscape") -> None:
+    def set_orientation(self, mode: str | int = "landscape") -> None:
+        if isinstance(mode, int):
+            mode = {0: "portrait", 1: "landscape", 2: "sensor"}.get(mode, "landscape")
         """mode: 'auto' | 'portrait' | 'landscape'"""
         m = {"auto": 0, "portrait": 1, "landscape": 2}.get(mode.lower(), 0)
         self._buf.extend(struct.pack("!Bi", 20, m))
@@ -408,7 +422,7 @@ class NativeEngine:
                 update(dt, evs)
                 draw(self)
                 self.present()
-        except (ConnectionError, BrokenPipeError, OSError):
-            pass
+        except ConnectionError as e:
+            print(f"[pycompose] Connection closed: {e}")
         finally:
             self.quit()

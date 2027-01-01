@@ -175,6 +175,7 @@ class GameApp:
     def set_scene(self, scene: Scene) -> None:
         """Switch the active Scene and invoke its on_enter hook."""
         self.scene = scene
+        self._scene_entered = True
         scene.on_enter(self)
 
     def size(self) -> tuple[int, int]:
@@ -216,7 +217,9 @@ class GameApp:
 
         self.engine.init(title=self.title, fullscreen=self.fullscreen)
         if self.scene:
-            self.scene.on_enter(self)
+            if not getattr(self, "_scene_entered", False):
+                self._scene_entered = True
+                self.scene.on_enter(self)
         last = self.engine.time_ms()
         running = True
         try:
