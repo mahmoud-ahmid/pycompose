@@ -225,7 +225,9 @@ def detect_runtime_backend(preferred: Optional[str] = None) -> str:
     """
     choice = (preferred or os.environ.get("PYCOMPOSE_BACKEND") or "").strip().lower()
     if choice:
-        valid = {"pystudio", "desktop_gl", "desktop_tk", "headless"}
+        if (preferred or "").strip().lower() in ("android", "native"):
+            return "pystudio"
+        valid = {"pystudio", "android", "native", "desktop_gl", "desktop_tk", "headless"}
         if choice not in valid:
             raise ValueError(f"Unknown PyCompose backend: {choice!r}. Valid: {sorted(valid)}")
         return choice

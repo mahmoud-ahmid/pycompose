@@ -43,10 +43,10 @@ class Event:
 
 
 class NativeEngine:
-    """Connects Python directly to PyStudio's live ANativeWindow GLSL 2D/3D GPU engine."""
+    """Connects Python to any Android ANativeWindow GLSL 2D/3D GPU host server."""
 
     def __init__(self, lib_path: Optional[str] = None) -> None:
-        self.backend = "pystudio-glsl-gpu-v4"
+        self.backend = "android-glsl-gpu-v4"
         self.lib_path = "ANativeWindow + OpenGL ES 2.0 2D/3D (libpycompose_gpu.so)"
         self._sock: Optional[socket.socket] = None
         self._buf = bytearray()
@@ -60,7 +60,14 @@ class NativeEngine:
         self._next_sound = 1
 
     def _info_path(self) -> Path:
-        base = os.environ.get("PYSTUDIO_ENV_DIR") or os.path.abspath(os.path.join(os.environ.get("PYTHONHOME", os.getcwd()), ".."))
+        explicit = os.environ.get("PYCOMPOSE_SOCKET_INFO")
+        if explicit:
+            return explicit
+        base = (
+            os.environ.get("PYCOMPOSE_HOST_DIR")
+            or os.environ.get("PYSTUDIO_ENV_DIR")
+            or os.path.abspath(os.path.join(os.environ.get("PYTHONHOME", os.getcwd()), ".."))
+        )
         return Path(base) / "pycompose_gpu.info"
 
     def init(self, title: str = "PyCompose", width: int = 1080, height: int = 2179, fullscreen: bool = True) -> None:
